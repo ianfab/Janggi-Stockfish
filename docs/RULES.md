@@ -1,6 +1,14 @@
 # Rules
 
-The rules follow the variant `janggi` of Fairy-Stockfish.
+The option `UCI_Variant` selects one of two rule sets. They have the same names as in Fairy-Stockfish and follow its
+rules. They share the board, the pieces, passing and the perpetual check rule, and differ in the following points:
+
+| | `janggi` | `janggimodern` |
+|---|---|---|
+| Bikjang | yes | no: the generals may face each other, and a pass is legal only when not in check |
+| Move rule (decided by counting) | 50 moves (100 plies) | 100 moves (200 plies) |
+| Repetition | threefold | fourfold |
+| Repeating a move is illegal | no | yes: a side loses if it keeps moving the same piece back and forth without giving check while the other side does the same or passes |
 
 ## Board and notation
 
@@ -41,13 +49,13 @@ for repetitions.
   2 points, otherwise Black wins (1.5 points compensation for moving second).
 * **Bikjang** in two consecutive positions, or two consecutive passes, end the game by counting. No moves are
   generated in such a position.
-* **Move rule:** after 100 plies without a capture the game is decided by counting, unless the side to
+* **Move rule:** after 100 plies (`janggimodern`: 200 plies) without a capture the game is decided by counting, unless the side to
   move is checkmated.
 * **Repetition** is decided by counting. If only one side gave check throughout the repetition (perpetual check), it
   loses.
 
 The search uses these results, but the engine never claims one. Inside the search tree the first repetition of a
-position counts already.
+position counts already. A result other than checkmate is reported as a score of about `cp 20000`, not as `mate`.
 
 ## Differences to Fairy-Stockfish
 

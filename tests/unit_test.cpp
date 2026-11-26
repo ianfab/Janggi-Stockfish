@@ -130,12 +130,58 @@ static void test_nnue_incremental(const std::string& fen) {
         if (rnd() % 3 == 0)
             continue;
         Position fresh;
-        fresh.set(pos.fen());
+        if (auto err = fresh.set(pos.fen()))
+        {
+            std::cout << "UNSETTABLE after " << UCIEngine::move(played.back()) << ": " << pos.fen() << std::endl;
+            ++failures;
+            continue;
+        }
         ++nnueChecks;
         for (bool adj : {false, true})
             CHECK(Eval::NNUE::evaluate(pos, adj) == Eval::NNUE::evaluate(fresh, adj),
                   "NNUE incremental mismatch (" << adj << ") " << pos.fen());
     }
+}
+
+// Exact static exchange by brute force over all legal recaptures on one square
+static int exch(Position& pos, Square to) {
+    int best = 0;
+    for (const Move& m : MoveList<ALL>(pos))
+        if (m.to_sq() == to && pos.capture(m))
+        {
+            int gain = PieceValue[pos.piece_on(to)];
+            pos.do_move(m);
+            best = std::max(best, gain - exch(pos, to));
+            pos.undo_move(m);
+        }
+    return best;
+}
+
+static long seeTotal = 0, seeBad = 0;
+
+static void test_see_position(const std::string& fen)
+{
+    Position pos;
+    if (pos.set(fen))
+        return;
+    for (const Move& m : MoveList<ALL>(pos))
+        if (pos.capture(m))
+        {
+            int gain  = PieceValue[pos.piece_on(m.to_sq())];
+            Square to = m.to_sq();
+            pos.do_move(m);
+            int exact = gain - exch(pos, to);
+            pos.undo_move(m);
+            ++seeTotal;
+            // see_ge(m, t) must be true exactly for t <= exact (up to pins/legality artefacts)
+            if (!pos.see_ge(m, exact) || pos.see_ge(m, exact + 1))
+            {
+                ++seeBad;
+                if (seeBad <= 15)
+                    std::cout << "SEE differs: " << UCIEngine::move(m) << " exact " << exact << " in " << fen
+                              << std::endl;
+            }
+        }
 }
 
 static bool see(const std::string& fen, const std::string& mv, int thr) {
@@ -159,10 +205,13 @@ int main() {
         {
             test_position(line);
             test_nnue_incremental(line);
+            test_see_position(line);
             ++n;
         }
     std::cout << n << " positions checked, " << nnueChecks << " NNUE incremental evaluations compared"
               << std::endl;
+    std::cout << "SEE differs from the exact exchange in " << seeBad << " of " << seeTotal
+              << " captures" << std::endl;
 
     // SEE
     {

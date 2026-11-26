@@ -81,6 +81,7 @@ class Engine {
     void set_tt_size(usize mb);
     void set_ponderhit(bool);
     void search_clear();
+    void set_rules(bool modern);
 
     void set_on_update_no_moves(std::function<void(const InfoShort&)>&&);
     void set_on_update_full(std::function<void(const InfoFull&)>&&);

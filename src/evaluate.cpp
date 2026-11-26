@@ -97,7 +97,7 @@ Value evaluate(const Position& pos) {
     v -= v * pos.rule50_count() / 400;
 
     // Guarantee that the evaluation does not hit the mate range
-    return std::clamp(v, VALUE_MATED_IN_MAX_PLY + 1, VALUE_MATE_IN_MAX_PLY - 1);
+    return std::clamp(v, VALUE_ADJUDICATED_LOSS_IN_MAX_PLY + 1, VALUE_ADJUDICATED_WIN_IN_MAX_PLY - 1);
 }
 
 std::string trace(const Position& pos) {

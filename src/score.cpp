@@ -31,6 +31,11 @@ Score::Score(Value v, const Position& pos) {
 
     if (!is_decisive(v))
         score = InternalUnits{UCIEngine::to_cp(v, pos)};
+    else if (std::abs(v) <= VALUE_ADJUDICATED)
+    {
+        auto distance = VALUE_ADJUDICATED - std::abs(v);
+        score         = (v > 0) ? Adjudicated{distance, true} : Adjudicated{-distance, false};
+    }
     else
     {
         auto distance = VALUE_MATE - std::abs(v);

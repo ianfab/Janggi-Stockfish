@@ -34,6 +34,12 @@ class Score {
         int plies;
     };
 
+    // The result of an adjudication rule (bikjang, repetition, ...), see types.h
+    struct Adjudicated {
+        int  plies;
+        bool win;
+    };
+
     struct InternalUnits {
         int value;
     };
@@ -57,7 +63,7 @@ class Score {
     }
 
    private:
-    std::variant<Mate, InternalUnits> score;
+    std::variant<Mate, Adjudicated, InternalUnits> score;
 };
 
 }

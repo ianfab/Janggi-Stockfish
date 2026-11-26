@@ -110,9 +110,14 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 
     options.add("UCI_ShowWDL", Option(false));
 
-    // Accepted for compatibility with GUIs and tools (e.g. variantfishtest, which reads the
-    // "var" list); only Janggi is supported.
-    options.add("UCI_Variant", Option("janggi", "janggi"));
+    // Rule set, as in Fairy-Stockfish's UCI_Variant (see docs/RULES.md)
+    options.add(  //
+      "UCI_Variant", Option("janggi var janggimodern", "janggi",
+                            [this](const Option& o) -> std::optional<std::string> {
+                                wait_for_search_finished();
+                                set_rules(o == "janggimodern");
+                                return std::nullopt;
+                            }));
 
     options.add(  //
       "Use NNUE", Option(true, [](const Option& o) {
@@ -132,6 +137,19 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 
     threads.clear();
     resize_threads();
+}
+
+// Selects the rule set; the current position is set up again since some state depends on it
+void Engine::set_rules(bool modern) {
+    GameRules = Rules{};
+    if (modern)
+    {
+        GameRules.bikjang               = false;
+        GameRules.nMoveRule             = 100;
+        GameRules.nFoldRule             = 4;
+        GameRules.moveRepetitionIllegal = true;
+    }
+    pos.set(pos.fen());
 }
 
 std::variant<u64, PositionSetError>
@@ -255,7 +273,9 @@ std::string Engine::visualize() const {
 std::string Engine::game_end_info() const {
     Value result = VALUE_NONE;
     bool  over   = pos.is_game_end(result, 0);
-    return std::string("gameend ") + (over ? "1 " : "0 ") + std::to_string(over ? result : 0);
+    // report the result as +-VALUE_MATE (win/loss for the side to move)
+    int v = !over ? 0 : is_win(result) ? VALUE_MATE : -VALUE_MATE;
+    return std::string("gameend ") + (over ? "1 " : "0 ") + std::to_string(v);
 }
 
 int Engine::get_hashfull(int maxAge) const { return tt.hashfull(maxAge); }

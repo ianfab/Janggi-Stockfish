@@ -112,7 +112,7 @@ using Bitboard = u128;
 constexpr int MAX_MOVES = 256;
 constexpr int MAX_PLY   = 246;
 constexpr int MAX_HIST  = 512;                         // must be power of two
-static_assert(MAX_HIST >= MAX_PLY + 10 + 100 + 1);     // search depth + 50 move rule hist (100 plies)
+static_assert(MAX_HIST >= MAX_PLY + 10 + 200 + 1);     // search depth + 100 move rule hist (200 plies)
 
 enum Color : u8 {
     WHITE,  // Cho (moves first, starts at the bottom of the board, ranks 1-3 palace)
@@ -141,25 +141,38 @@ constexpr Value VALUE_MATE             = 32000;
 constexpr Value VALUE_MATE_IN_MAX_PLY  = VALUE_MATE - MAX_PLY;
 constexpr Value VALUE_MATED_IN_MAX_PLY = -VALUE_MATE_IN_MAX_PLY;
 
+// Results of adjudication rules (bikjang, repetition, 50-move rule, perpetual check) are
+// scored in a band just below the mate scores, like tablebase wins in Stockfish: they are
+// decisive (is_win/is_loss) but not proven mates.
+constexpr Value VALUE_ADJUDICATED                = VALUE_MATE_IN_MAX_PLY - 1;
+constexpr Value VALUE_ADJUDICATED_WIN_IN_MAX_PLY = VALUE_ADJUDICATED - MAX_PLY;
+constexpr Value VALUE_ADJUDICATED_LOSS_IN_MAX_PLY = -VALUE_ADJUDICATED_WIN_IN_MAX_PLY;
+
 constexpr bool is_valid(Value value) { return value != VALUE_NONE; }
 
 constexpr bool is_win(Value value) {
     assert(is_valid(value));
-    return value >= VALUE_MATE_IN_MAX_PLY;
+    return value >= VALUE_ADJUDICATED_WIN_IN_MAX_PLY;
 }
 
 constexpr bool is_loss(Value value) {
     assert(is_valid(value));
-    return value <= VALUE_MATED_IN_MAX_PLY;
+    return value <= VALUE_ADJUDICATED_LOSS_IN_MAX_PLY;
 }
 
 constexpr bool is_decisive(Value value) { return is_win(value) || is_loss(value); }
 
-constexpr bool is_mate(Value value) { return is_win(value); }
+constexpr bool is_mate(Value value) {
+    assert(is_valid(value));
+    return value >= VALUE_MATE_IN_MAX_PLY;
+}
 
-constexpr bool is_mated(Value value) { return is_loss(value); }
+constexpr bool is_mated(Value value) {
+    assert(is_valid(value));
+    return value <= VALUE_MATED_IN_MAX_PLY;
+}
 
-constexpr bool is_mate_or_mated(Value value) { return is_decisive(value); }
+constexpr bool is_mate_or_mated(Value value) { return is_mate(value) || is_mated(value); }
 
 constexpr Value mate_in(int ply) { return VALUE_MATE - ply; }
 

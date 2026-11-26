@@ -24,6 +24,11 @@ Nothing is downloaded: the default network is part of the repository and embedde
 
 ## Using the engine
 
+`UCI_Variant` selects the rule set:
+
+* `janggi` (default): with bikjang, 50-move rule, threefold repetition
+* `janggimodern`: without bikjang, 100-move rule, fourfold repetition, and repeating a move back and forth is illegal
+
 The exact rules are described in [docs/RULES.md](docs/RULES.md). Notation:
 
 * Start position: `rnba1abnr/4k4/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/4K4/RNBA1ABNR w - - 0 1`

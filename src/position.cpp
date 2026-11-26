@@ -37,6 +37,8 @@
 
 namespace Stockfish {
 
+Rules GameRules;
+
 namespace Zobrist {
 
 Key psq[PIECE_NB][SQUARE_NB];
@@ -232,7 +234,9 @@ std::optional<PositionSetError> Position::set(const std::string& fenStr) {
             return PositionSetError("Too many pieces in FEN: " + fenStr);
     }
 
-    // The side not to move must not be in check
+    // The side not to move must not be in check, unless the kings face each other
+    // (bikjang): then a player in check may pass, as in Fairy-Stockfish.
+    if (!(GameRules.bikjang && kings_facing(pieces())))
     {
         const Bitboard cannons = pieces(CANNON);
         if (attackers_to(king_square(~sideToMove), pieces(), sideToMove, cannons))
@@ -286,7 +290,7 @@ void Position::set_state() const {
         st->key ^= Zobrist::side;
 
     st->checkersBB = attackers_to(king_square(sideToMove), pieces(), ~sideToMove, pieces(CANNON));
-    st->bikjang    = kings_facing(pieces());
+    st->bikjang    = GameRules.bikjang && kings_facing(pieces());
 }
 
 // The two squares are on the same file with no piece between them
@@ -339,7 +343,9 @@ std::string Position::fen() const {
 Bitboard Position::attackers_to(Square s, Bitboard occupied, Color c, Bitboard cannons) const {
 
     Bitboard b = Attacks::pawn_attackers_bb(c, s) & pieces(c, PAWN);
-    b |= Attacks::PalaceStepBB[s] & pieces(c, KING, ADVISOR);
+    // king and advisor only move (and so attack) inside their own palace
+    if (PalaceBB[c] & s)
+        b |= Attacks::PalaceStepBB[s] & pieces(c, KING, ADVISOR);
 
     const Bitboard rooks = pieces(c, ROOK);
     if (Attacks::RookPseudoBB[s] & rooks)
@@ -472,6 +478,8 @@ bool Position::legal(Move m) const {
         break;
     default :
         ok = Attacks::attacks_bb(pt, from, pieces()) & to;
+        if (pt == KING || pt == ADVISOR)
+            ok = ok && (PalaceBB[us] & to);
     }
     return ok && legal_unchecked(m);
 }
@@ -516,7 +524,7 @@ bool Position::gives_check(Move m) const {
     default :
         if (pt == KING || pt == ADVISOR)
         {
-            if (Attacks::PalaceStepBB[to] & ksq)
+            if ((Attacks::PalaceStepBB[to] & ksq) && (PalaceBB[us] & ksq))
                 return true;
         }
         else if (Attacks::rook_attacks_bb(to, occupied) & ksq)
@@ -610,13 +618,14 @@ void Position::do_move(Move m, bool givesCheck) {
 
     st->capturedPiece = captured;
     st->key           = k;
+    st->move          = m;
     sideToMove        = them;
 
     st->checkersBB = givesCheck ? attackers_to(king_square(them), pieces(), us, pieces(CANNON)) : 0;
     assert(givesCheck == bool(st->checkersBB));
 
     st->threats[ALL_PIECES] = 0;
-    st->bikjang             = kings_facing(pieces());
+    st->bikjang             = GameRules.bikjang && kings_facing(pieces());
 
     // Calculate the repetition info. It is the ply distance from the previous
     // occurrence of the same position, negative in the 3-fold case, or zero
@@ -674,6 +683,7 @@ void Position::do_null_move() {
 
     st->key           = previousSt->key ^ Zobrist::side;
     st->capturedPiece = NO_PIECE;
+    st->move          = Move::null();
     st->checkersBB    = 0;
     st->bikjang       = previousSt->bikjang;
     st->pass          = false;
@@ -809,7 +819,8 @@ bool Position::see_ge(Move m, int threshold) const {
 
 namespace {
 Value convert_mate_value(Value v, int ply) {
-    return v == VALUE_MATE ? mate_in(ply) : v == -VALUE_MATE ? mated_in(ply) : v;
+    // adjudicated results are decisive, but not proven mates (see types.h)
+    return v == VALUE_MATE ? VALUE_ADJUDICATED - ply : v == -VALUE_MATE ? -VALUE_ADJUDICATED + ply : v;
 }
 }  // namespace
 
@@ -845,34 +856,80 @@ bool Position::is_game_end(Value& result, int ply) const {
         return true;
     }
 
-    // 50-move rule
-    if (st->rule50 > 99 && (!checkers() || MoveList<ALL>(*this).size()))
+    // n-move rule
+    if (st->rule50 > 2 * GameRules.nMoveRule - 1 && (!checkers() || MoveList<ALL>(*this).size()))
     {
         result = convert_mate_value(material_counting_result(), ply);
         return true;
     }
 
-    // n-fold repetition
-    if (st->repetition)
-    {
-        const int end = st->repWindow;
+    // n-fold repetition and the "move repetition" rule (a transliteration of
+    // Fairy-Stockfish's Position::is_optional_game_end()).
+    const int end = st->repWindow;
 
-        if (end >= 4)
+    if ((st->repetition || GameRules.moveRepetitionIllegal) && end >= 4)
+    {
+        // The Janggi move repetition rule: the side that just moved keeps moving a piece
+        // back and forth (while the other side does the same or passes) without check
+        int moveRepetition = 0;
+        if (GameRules.moveRepetitionIllegal && st->move.is_ok() && !st->move.is_pass()
+            && !prev_state(1)->checkersBB && !prev_state(3)->checkersBB)
         {
-            const StateInfo* stp          = prev_state(2);
-            int              cnt          = 0;
-            bool             perpetualThem = st->checkersBB && stp->checkersBB;
-            bool             perpetualUs   = prev_state(1)->checkersBB && prev_state(3)->checkersBB;
+            const PieceType pt = type_of(piece_on(st->move.to_sq()));
+            if (pt != KING && pt != ADVISOR)
+            {
+                const Move prev = prev_state(2)->move;
+                moveRepetition  = prev == Move(st->move.to_sq(), st->move.from_sq()) ? 2
+                                : prev.is_pass()                                      ? 1
+                                                                                      : 0;
+            }
+        }
+
+        if (st->repetition || moveRepetition)
+        {
+            int  cnt           = 0;
+            int  k             = 2;  // stp == prev_state(k)
+            bool perpetualThem = st->checkersBB && prev_state(2)->checkersBB;
+            bool perpetualUs   = prev_state(1)->checkersBB && prev_state(3)->checkersBB;
 
             for (int i = 4; i <= end; i += 2)
             {
-                stp = prev_state(i);
+                if (moveRepetition > 0)
+                {
+                    const StateInfo* stp  = prev_state(k);
+                    const StateInfo* stp2 = prev_state(k + 2);
+                    if (i + 1 <= end && prev_state(k + 3)->checkersBB)
+                        moveRepetition = 0;
+                    else if (moveRepetition < 4)
+                    {
+                        const Move m = (moveRepetition == 1 ? st : stp)->move;
+                        if (stp2->move == Move(m.to_sq(), m.from_sq()))
+                            moveRepetition++;
+                        else
+                            moveRepetition = 0;
+                    }
+                    else
+                    {
+                        if (!stp2->capturedPiece && stp->move.from_sq() == stp2->move.to_sq())
+                        {
+                            result = convert_mate_value(VALUE_MATE, ply);
+                            return true;
+                        }
+                        moveRepetition = 0;
+                    }
+                }
+
+                k += 2;
+                const StateInfo* stp = prev_state(k);
                 perpetualThem &= bool(stp->checkersBB);
 
                 // Return a draw score if a position repeats once earlier but strictly
-                // after the root, or repeats twice before or at the root.
+                // after the root, or repeats n-fold before or at the root.
                 if (stp->key == st->key
-                    && ++cnt + 1 >= (ply > i && !perpetualUs && !perpetualThem ? 2 : 3))
+                    && ++cnt + 1
+                         >= (ply > i && !moveRepetition && !perpetualUs && !perpetualThem
+                               ? 2
+                               : GameRules.nFoldRule))
                 {
                     result = convert_mate_value(
                       (perpetualThem || perpetualUs)
@@ -885,7 +942,7 @@ bool Position::is_game_end(Value& result, int ply) const {
                 }
 
                 if (i + 1 <= end)
-                    perpetualUs &= bool(prev_state(i + 1)->checkersBB);
+                    perpetualUs &= bool(prev_state(k + 1)->checkersBB);
             }
         }
     }

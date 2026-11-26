@@ -103,11 +103,11 @@ Move* generate(const Position& pos, Move* moveList) {
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList    = splat_moves(pos, moveList, from, Attacks::PalaceStepBB[from] & bounded);
+        moveList    = splat_moves(pos, moveList, from, Attacks::PalaceStepBB[from] & PalaceBB[us] & bounded);
     }
 
     const Square ksq = pos.king_square(us);
-    moveList         = splat_moves(pos, moveList, ksq, Attacks::PalaceStepBB[ksq] & bounded);
+    moveList         = splat_moves(pos, moveList, ksq, Attacks::PalaceStepBB[ksq] & PalaceBB[us] & bounded);
 
     // The pass is encoded as a king move to its own square
     if (Type != CAPTURES)

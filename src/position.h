@@ -36,6 +36,20 @@ namespace Stockfish {
 
 struct SharedHistories;
 
+// Runtime rule configuration (selected with the UCI option UCI_Variant).
+//  janggi       : bikjang rule, 50-move rule (100 plies), 3-fold repetition
+//  janggimodern : no bikjang rule, 100-move rule (200 plies), 4-fold repetition and the
+//                 "move repetition is illegal" rule of Fairy-Stockfish's janggimodern
+// Both use Janggi material counting for adjudication, passing and illegal perpetual check.
+// Only change it while no search is running (see Engine).
+struct Rules {
+    bool bikjang               = true;
+    int  nMoveRule             = 50;  // full moves; the game is adjudicated after 2 * nMoveRule plies
+    int  nFoldRule             = 3;
+    bool moveRepetitionIllegal = false;
+};
+extern Rules GameRules;
+
 // StateInfo struct stores information needed to restore a Position object to
 // its previous state when we retract a move. All StateInfo objects live in a
 // ring buffer inside the Position (see stateInfos).
@@ -54,6 +68,7 @@ struct alignas(64) StateInfo {
 
     // Not copied when making a move (will be recomputed anyhow)
     Key        key;
+    Move       move;     // the move that led to this position
     Bitboard   checkersBB;
     Bitboard   threats[PIECE_TYPE_NB];
     Piece      capturedPiece;

@@ -14,7 +14,8 @@ import sys
 
 import pyffish as pf
 
-V = "janggi"
+import os
+V = os.environ.get("JVARIANT", "janggi")
 STANDARD = pf.start_fen(V)
 
 # Endgame-like positions: many checks, repetitions and bikjang situations
@@ -43,7 +44,7 @@ def main():
                          stderr=subprocess.DEVNULL, text=True, bufsize=1)
 
     def ours_end(moves):
-        p.stdin.write(f"position fen {START} moves {' '.join(moves)}\ngameend\n")
+        p.stdin.write(f"setoption name UCI_Variant value {V}\nposition fen {START} moves {' '.join(moves)}\ngameend\n")
         p.stdin.flush()
         while True:
             l = p.stdout.readline()

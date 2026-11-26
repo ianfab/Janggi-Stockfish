@@ -101,7 +101,8 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
 // Add correctionHistory value to raw staticEval and guarantee evaluation
 // does not hit the tablebase range.
 Value to_corrected_static_eval(const Value v, const int cv) {
-    return std::clamp(v + cv / 131072, VALUE_MATED_IN_MAX_PLY + 1, VALUE_MATE_IN_MAX_PLY - 1);
+    return std::clamp(v + cv / 131072, VALUE_ADJUDICATED_LOSS_IN_MAX_PLY + 1,
+                      VALUE_ADJUDICATED_WIN_IN_MAX_PLY - 1);
 }
 
 void update_correction_history(const Position& pos,
@@ -858,7 +859,7 @@ Value Search::Worker::search(
 
             // Partial workaround for the graph history interaction problem.
             // For high rule50 counts don't produce transposition table cutoffs.
-            if (pos.rule50_count() < 96)
+            if (pos.rule50_count() < 2 * GameRules.nMoveRule - 4)
             {
                 if (depth >= 7 && ttData.move && pos.legal(ttData.move)
                     && !is_decisive(ttData.value))
@@ -1111,7 +1112,6 @@ moves_loop:  // When in check, search starts here
                 }
 
                 // SEE based pruning for captures and checks.
-                // Avoid pruning sacrifices of our last piece for stalemate.
                 int margin = 177 * depth + captHist * 34 / 1024;
                 if ((alpha >= VALUE_DRAW || pos.non_pawn_material(us) != PieceValue[movedPiece])
                     && !pos.see_ge(move, -margin))
@@ -1828,13 +1828,17 @@ Value value_from_tt(Value v, int ply, int r50c) {
     if (!is_valid(v))
         return VALUE_NONE;
 
-    // Handle win scores
+    const int limit = 2 * GameRules.nMoveRule;
+
+    // Handle win scores (mates and adjudicated wins)
     if (is_win(v))
     {
-        // Downgrade a potentially false mate score (the game may be adjudicated
-        // before reaching it because of the 50-move rule)
-        if (VALUE_MATE - v > 100 - r50c)
-            return VALUE_MATE_IN_MAX_PLY - 1;
+        // Downgrade a potentially false mate or adjudicated score: the game may be
+        // adjudicated by the n-move rule before the line is played out
+        if (is_mate(v) && VALUE_MATE - v > limit - r50c)
+            return VALUE_ADJUDICATED_WIN_IN_MAX_PLY - 1;
+        if (VALUE_ADJUDICATED - v > limit - r50c && !is_mate(v))
+            return VALUE_ADJUDICATED_WIN_IN_MAX_PLY - 1;
 
         return v - ply;
     }
@@ -1842,9 +1846,10 @@ Value value_from_tt(Value v, int ply, int r50c) {
     // Handle loss scores
     if (is_loss(v))
     {
-        // Downgrade a potentially false mate score
-        if (VALUE_MATE + v > 100 - r50c)
-            return VALUE_MATED_IN_MAX_PLY + 1;
+        if (is_mated(v) && VALUE_MATE + v > limit - r50c)
+            return VALUE_ADJUDICATED_LOSS_IN_MAX_PLY + 1;
+        if (VALUE_ADJUDICATED + v > limit - r50c && !is_mated(v))
+            return VALUE_ADJUDICATED_LOSS_IN_MAX_PLY + 1;
 
         return v + ply;
     }

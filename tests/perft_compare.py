@@ -16,10 +16,12 @@ import sys
 START = "rnba1abnr/4k4/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/4K4/RNBA1ABNR w - - 0 1"
 
 
+VARIANT = "janggi"
+
+
 def divide(engine, fen, depth, fsf):
     cmds = []
-    if fsf:
-        cmds.append("setoption name UCI_Variant value janggi")
+    cmds.append(f"setoption name UCI_Variant value {VARIANT}")
     cmds.append(f"position fen {fen}")
     cmds.append(f"go perft {depth}")
     cmds.append("quit")
@@ -40,7 +42,7 @@ def divide(engine, fen, depth, fsf):
 def apply_moves_fen(fsf, fen, moves):
     """Use pyffish to get the fen after moves."""
     import pyffish
-    return pyffish.get_fen("janggi", fen, moves)
+    return pyffish.get_fen(VARIANT, fen, moves)
 
 
 def compare(ours, fsf, fen, depth, path=(), verbose=True, log=print):
@@ -58,7 +60,7 @@ def compare(ours, fsf, fen, depth, path=(), verbose=True, log=print):
             if a[m] != b[m]:
                 import pyffish
                 try:
-                    nfen = pyffish.get_fen("janggi", fen, [m])
+                    nfen = pyffish.get_fen(VARIANT, fen, [m])
                 except Exception as e:  # e.g. FSF considers the move illegal
                     log(f"  (cannot descend into {m}: {e})")
                     continue
@@ -72,11 +74,11 @@ def random_position(rng, plies):
     fen = START
     moves = []
     for _ in range(plies):
-        legal = pyffish.legal_moves("janggi", START, moves)
+        legal = pyffish.legal_moves(VARIANT, START, moves)
         if not legal:
             break
         moves.append(rng.choice(legal))
-    return pyffish.get_fen("janggi", START, moves), moves
+    return pyffish.get_fen(VARIANT, START, moves), moves
 
 
 def main():
@@ -88,7 +90,10 @@ def main():
     ap.add_argument("--random", type=int, default=0, help="number of random positions")
     ap.add_argument("--plies", type=int, default=60, help="max random plies")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--variant", default="janggi")
     a = ap.parse_args()
+    global VARIANT
+    VARIANT = a.variant
 
     ok = True
     if a.random:

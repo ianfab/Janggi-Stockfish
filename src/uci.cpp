@@ -536,6 +536,10 @@ std::string UCIEngine::format_score(const Score& s) {
                    auto m = (mate.plies > 0 ? (mate.plies + 1) : mate.plies) / 2;
                    return std::string("mate ") + std::to_string(m);
                },
+               [](Score::Adjudicated a) -> std::string {
+                   constexpr int AdjudicatedCp = 20000;
+                   return std::string("cp ") + std::to_string((a.win ? AdjudicatedCp : -AdjudicatedCp) - a.plies);
+               },
                [](Score::InternalUnits units) -> std::string {
                    return std::string("cp ") + std::to_string(units.value);
                }};

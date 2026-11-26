@@ -686,14 +686,14 @@ void Position::do_null_move() {
     st->move          = Move::null();
     st->checkersBB    = 0;
     st->bikjang       = previousSt->bikjang;
-    st->pass          = false;
+    st->pass          = true;  // the null move is a real Janggi pass (double pass ends the game)
     st->noPrev        = false;
     st->acc.computed[WHITE] = st->acc.computed[BLACK] = false;
     st->dirtyPiece.pc = NO_PIECE;
     st->dirtyPiece.remove_sq = SQ_NONE;
     st->repetition    = 0;
     st->repWindow     = 0;
-    st->pliesFromNull = 0;
+    st->pliesFromNull = previousSt->pliesFromNull + 1;
     st->threats[ALL_PIECES] = 0;
     ++st->rule50;
 

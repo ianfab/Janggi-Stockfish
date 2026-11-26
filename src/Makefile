@@ -1007,7 +1007,7 @@ help:
 	echo "profile-build           > standard build with profile-guided optimization" && \
 	echo "build                   > skip profile-guided optimization" && \
 	echo "macos-lipo              > macOS x86-64 + Apple silicon universal binary" && \
-	echo "net                     > Download the default nnue nets" && \
+	echo "net                     > (no-op) there is no network to download yet" && \
 	echo "strip                   > Strip executable" && \
 	echo "install                 > Install executable" && \
 	echo "clean                   > Clean up" && \
@@ -1222,7 +1222,7 @@ universalclean:
 	@rm -f universal/network_dump.inc
 
 # The hand-crafted evaluation has no network to download. The target is kept so
-# that scripts calling 'make net' keep working; see docs/RULES.md for the NNUE plan.
+# that scripts calling 'make net' keep working; see README.md for the NNUE plan.
 net:
 	@echo "Nothing to download: this engine currently uses a hand-crafted evaluation."
 
@@ -1463,7 +1463,7 @@ icx-profile-use:
 ifeq ($(UNIVERSAL_BUILD),true)
 
 # Top-level tracked items in src/ (directories and files)
-TRACKED_TOP := $(sort $(foreach f,$(SRCS) $(HEADERS) Makefile incbin,$(firstword $(subst /, ,$(f)))))
+TRACKED_TOP := $(sort $(foreach f,$(SRCS) $(HEADERS) Makefile,$(firstword $(subst /, ,$(f)))))
 
 UNIVERSAL_FINAL_FLAGS := -fno-exceptions -Os \
 			 -Wno-c++26-extensions -Wno-c23-extensions # suppress #embed warnings

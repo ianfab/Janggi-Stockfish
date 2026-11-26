@@ -1113,8 +1113,7 @@ moves_loop:  // When in check, search starts here
 
                 // SEE based pruning for captures and checks.
                 int margin = 177 * depth + captHist * 34 / 1024;
-                if ((alpha >= VALUE_DRAW || pos.non_pawn_material(us) != PieceValue[movedPiece])
-                    && !pos.see_ge(move, -margin))
+                if (!pos.see_ge(move, -margin))  // no stalemate in Janggi: the side to move can pass
                     continue;
             }
             else if (!ss->followPV || !PvNode)

@@ -171,6 +171,25 @@ struct Tables {
 
 const Tables T;
 
+// For every 8-bit mask the indices of its set bits (padded), for branchless compaction
+struct NnzTable {
+    alignas(16) u16 idx[256][8];
+    u8 count[256];
+    NnzTable() {
+        for (int m = 0; m < 256; ++m)
+        {
+            int n = 0;
+            for (int b = 0; b < 8; ++b)
+                if (m & (1 << b))
+                    idx[m][n++] = u16(b);
+            count[m] = u8(n);
+            for (; n < 8; ++n)
+                idx[m][n] = 0;
+        }
+    }
+};
+const NnzTable NT;
+
 inline int feature(Color persp, Piece pc, Square s, int kb) {
     return T.orient[persp][s] + T.pieceOff[persp][pc] + kb;
 }
@@ -215,29 +234,39 @@ void refresh(const Position& pos, Accumulator& a, Color persp, int kb) {
     }
 
     // Features that differ between the cached board and the current one
-    const auto&  board = pos.piece_array();
-    const i16*   addRows[32 + 2];
-    const i16*   subRows[32 + 2];
-    const i32*   addPs[32 + 2];
-    const i32*   subPs[32 + 2];
-    int          na = 0, ns = 0;
+    alignas(8) Piece cur[96] = {};
+    std::memcpy(cur, pos.piece_array().data(), SQUARE_NB);
+    const i16* addRows[32 + 2];
+    const i16* subRows[32 + 2];
+    const i32* addPs[32 + 2];
+    const i32* subPs[32 + 2];
+    int        na = 0, ns = 0;
 
-    for (Square s = SQ_A1; s <= SQ_I10; ++s)
+    for (int w = 0; w < 96; w += 8)
     {
-        const Piece o = e.board[s], n = board[s];
-        if (o == n)
+        u64 a64, b64;
+        std::memcpy(&a64, e.board + w, 8);
+        std::memcpy(&b64, cur + w, 8);
+        if (a64 == b64)
             continue;
-        if (o != NO_PIECE)
+        for (int k = 0; k < 8; ++k)
         {
-            const int idx = feature(persp, o, s, kb);
-            subRows[ns]   = ft_row(idx);
-            subPs[ns++]   = psqt_row(idx);
-        }
-        if (n != NO_PIECE)
-        {
-            const int idx = feature(persp, n, s, kb);
-            addRows[na]   = ft_row(idx);
-            addPs[na++]   = psqt_row(idx);
+            const Square s = Square(w + k);
+            const Piece  o = e.board[s], n = cur[s];
+            if (o == n)
+                continue;
+            if (o != NO_PIECE)
+            {
+                const int idx = feature(persp, o, s, kb);
+                subRows[ns]   = ft_row(idx);
+                subPs[ns++]   = psqt_row(idx);
+            }
+            if (n != NO_PIECE)
+            {
+                const int idx = feature(persp, n, s, kb);
+                addRows[na]   = ft_row(idx);
+                addPs[na++]   = psqt_row(idx);
+            }
         }
     }
     // the cached board holds at most 32 pieces, as does the current one
@@ -250,7 +279,7 @@ void refresh(const Position& pos, Accumulator& a, Color persp, int kb) {
     for (int k = 0; k < ns; ++k)
         for (int b = 0; b < PsqtBuckets; ++b)
             e.psqt[b] -= subPs[k][b];
-    std::memcpy(e.board, board.data(), sizeof(e.board));
+    std::memcpy(e.board, cur, sizeof(e.board));
 
     std::memcpy(a.acc[persp], e.acc, sizeof(e.acc));
     std::memcpy(a.psqt[persp], e.psqt, sizeof(e.psqt));
@@ -356,17 +385,41 @@ inline __m512i dpbusd(__m512i acc, __m512i a, __m512i b) {
     #endif
 }
 
+// Indices of the non-zero 4-byte input chunks (the clipped ReLU output is very sparse)
+inline int find_nnz(const u8* x, u16* idx) {
+    int n = 0;
+    for (int i = 0; i < L0In / 4; i += 16)
+    {
+        const __m512i  v = _mm512_load_si512(x + 4 * i);
+        const unsigned m = _mm512_test_epi32_mask(v, v);
+        for (int h = 0; h < 2; ++h)
+        {
+            const unsigned mb = (m >> (8 * h)) & 0xFF;
+            const __m128i  t  = _mm_load_si128(reinterpret_cast<const __m128i*>(NT.idx[mb]));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(idx + n),
+                             _mm_add_epi16(t, _mm_set1_epi16(short(i + 8 * h))));
+            n += NT.count[mb];
+        }
+    }
+    return n;
+}
+
 // out[16] = b0 + W0 . x  (1024 inputs)
 inline void fc0(const Stack& L, const u8* x, i32* out) {
+    alignas(64) u16 idx[L0In / 4 + 8];
+    const int       n = find_nnz(x, idx);
     const __m512i* W = reinterpret_cast<const __m512i*>(L.w0);
     __m512i a0 = _mm512_load_si512(L.b0), a1 = _mm512_setzero_si512(), a2 = a1, a3 = a1;
-    for (int i = 0; i < L0In / 4; i += 4)
+    int i = 0;
+    for (; i + 4 <= n; i += 4)
     {
-        a0 = dpbusd(a0, _mm512_set1_epi32(int(load32(x + 4 * i))), W[i]);
-        a1 = dpbusd(a1, _mm512_set1_epi32(int(load32(x + 4 * i + 4))), W[i + 1]);
-        a2 = dpbusd(a2, _mm512_set1_epi32(int(load32(x + 4 * i + 8))), W[i + 2]);
-        a3 = dpbusd(a3, _mm512_set1_epi32(int(load32(x + 4 * i + 12))), W[i + 3]);
+        a0 = dpbusd(a0, _mm512_set1_epi32(int(load32(x + 4 * idx[i]))), W[idx[i]]);
+        a1 = dpbusd(a1, _mm512_set1_epi32(int(load32(x + 4 * idx[i + 1]))), W[idx[i + 1]]);
+        a2 = dpbusd(a2, _mm512_set1_epi32(int(load32(x + 4 * idx[i + 2]))), W[idx[i + 2]]);
+        a3 = dpbusd(a3, _mm512_set1_epi32(int(load32(x + 4 * idx[i + 3]))), W[idx[i + 3]]);
     }
+    for (; i < n; ++i)
+        a0 = dpbusd(a0, _mm512_set1_epi32(int(load32(x + 4 * idx[i]))), W[idx[i]]);
     _mm512_store_si512(out, _mm512_add_epi32(_mm512_add_epi32(a0, a1), _mm512_add_epi32(a2, a3)));
 }
 
@@ -394,19 +447,46 @@ inline __m256i dpbusd(__m256i acc, __m256i a, __m256i b) {
     #endif
 }
 
+inline int find_nnz(const u8* x, u16* idx) {
+    int n = 0;
+    for (int i = 0; i < L0In / 4; i += 8)
+    {
+        const __m256i v = _mm256_load_si256(reinterpret_cast<const __m256i*>(x + 4 * i));
+        // chunks are non-negative as int32 (all bytes <= 127)
+        const unsigned m = unsigned(_mm256_movemask_ps(
+          _mm256_castsi256_ps(_mm256_cmpgt_epi32(v, _mm256_setzero_si256()))));
+        const __m128i t = _mm_load_si128(reinterpret_cast<const __m128i*>(NT.idx[m]));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(idx + n),
+                         _mm_add_epi16(t, _mm_set1_epi16(short(i))));
+        n += NT.count[m];
+    }
+    return n;
+}
+
 inline void fc0(const Stack& L, const u8* x, i32* out) {
-    const __m256i* W = reinterpret_cast<const __m256i*>(L.w0);
+    alignas(64) u16 idx[L0In / 4 + 8];
+    int             n = find_nnz(x, idx);
+    const __m256i*  W = reinterpret_cast<const __m256i*>(L.w0);
     __m256i a0 = _mm256_load_si256(reinterpret_cast<const __m256i*>(L.b0));
     __m256i a1 = _mm256_load_si256(reinterpret_cast<const __m256i*>(L.b0 + 8));
     __m256i a2 = _mm256_setzero_si256(), a3 = a2;
-    for (int i = 0; i < L0In / 4; i += 2)
+    int     i = 0;
+    for (; i + 2 <= n; i += 2)
     {
-        const __m256i q0 = _mm256_set1_epi32(int(load32(x + 4 * i)));
-        const __m256i q1 = _mm256_set1_epi32(int(load32(x + 4 * i + 4)));
-        a0               = dpbusd(a0, q0, W[2 * i]);
-        a1               = dpbusd(a1, q0, W[2 * i + 1]);
-        a2               = dpbusd(a2, q1, W[2 * i + 2]);
-        a3               = dpbusd(a3, q1, W[2 * i + 3]);
+        const int     c0 = idx[i], c1 = idx[i + 1];
+        const __m256i q0 = _mm256_set1_epi32(int(load32(x + 4 * c0)));
+        const __m256i q1 = _mm256_set1_epi32(int(load32(x + 4 * c1)));
+        a0               = dpbusd(a0, q0, W[2 * c0]);
+        a1               = dpbusd(a1, q0, W[2 * c0 + 1]);
+        a2               = dpbusd(a2, q1, W[2 * c1]);
+        a3               = dpbusd(a3, q1, W[2 * c1 + 1]);
+    }
+    if (i < n)
+    {
+        const int     c0 = idx[i];
+        const __m256i q0 = _mm256_set1_epi32(int(load32(x + 4 * c0)));
+        a0               = dpbusd(a0, q0, W[2 * c0]);
+        a1               = dpbusd(a1, q0, W[2 * c0 + 1]);
     }
     _mm256_store_si256(reinterpret_cast<__m256i*>(out), _mm256_add_epi32(a0, a2));
     _mm256_store_si256(reinterpret_cast<__m256i*>(out + 8), _mm256_add_epi32(a1, a3));
@@ -434,6 +514,8 @@ inline void fc0(const Stack& L, const u8* x, i32* out) {
         out[o] = L.b0[o];
     for (int i = 0; i < L0In / 4; ++i)
     {
+        if (load32(x + 4 * i) == 0)
+            continue;
         const i8* w = L.w0 + i * L0Out * 4;
         for (int o = 0; o < L0Out; ++o)
         {
@@ -469,8 +551,20 @@ inline void transform(const Accumulator& a, Color stm, u8* x) {
     {
         const i16* in = a.acc[p == 0 ? stm : ~stm];
         u8*        o  = x + p * FtHalfDims;
+#if defined(USE_AVX2)
+        // saturating pack to int8 clamps to [-128, 127]; max with 0 gives the clipped ReLU
+        for (int j = 0; j < FtHalfDims; j += 32)
+        {
+            const __m256i lo = _mm256_load_si256(reinterpret_cast<const __m256i*>(in + j));
+            const __m256i hi = _mm256_load_si256(reinterpret_cast<const __m256i*>(in + j + 16));
+            __m256i       r  = _mm256_max_epi8(_mm256_packs_epi16(lo, hi), _mm256_setzero_si256());
+            r                = _mm256_permute4x64_epi64(r, 0xD8);
+            _mm256_store_si256(reinterpret_cast<__m256i*>(o + j), r);
+        }
+#else
         for (int j = 0; j < FtHalfDims; ++j)
             o[j] = u8(std::clamp<int>(in[j], 0, 127));
+#endif
     }
 }
 

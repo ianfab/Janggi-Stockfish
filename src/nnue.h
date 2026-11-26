@@ -54,7 +54,7 @@ struct Accumulator {
 struct RefreshEntry {
     alignas(64) i16 acc[FtHalfDims];
     alignas(32) i32 psqt[PsqtBuckets];
-    Piece board[SQUARE_NB];
+    Piece board[96];  // padded to whole 8-byte words
     u32   generation;  // matches the loaded network, 0 = unused
 };
 

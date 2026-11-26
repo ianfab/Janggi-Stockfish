@@ -192,8 +192,22 @@ std::ostream& operator<<(std::ostream& os, const OptionsMap& om) {
                 const Option& o = it.second;
                 os << "\noption name " << it.first << " type " << o.type;
 
-                if (o.type == "check" || o.type == "combo")
+                if (o.type == "check")
                     os << " default " << o.defaultValue;
+
+                else if (o.type == "combo")
+                {
+                    // defaultValue holds the space separated list of allowed values;
+                    // the first one is the default
+                    std::istringstream ss(o.defaultValue);
+                    std::string        value, first;
+                    ss >> first;
+                    os << " default " << first;
+                    ss.clear();
+                    ss.str(o.defaultValue);
+                    while (ss >> value)
+                        os << " var " << value;
+                }
 
                 else if (o.type == "string")
                 {

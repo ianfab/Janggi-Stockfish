@@ -170,6 +170,7 @@ class Position {
 
     // State n plies back (0: the current state), used by the NNUE accumulator updates
     StateInfo* state(int n = 0) const { return prev_state(n); }
+    Eval::NNUE::RefreshCache& refresh_cache() const { return refreshCache; }
 
    private:
     // Initialization helpers (used while setting up a position)
@@ -195,6 +196,7 @@ class Position {
     u16        stateIdx;
     StateInfo* st;
     mutable StateInfo stateInfos[MAX_HIST];
+    mutable Eval::NNUE::RefreshCache refreshCache;
 };
 
 std::ostream& operator<<(std::ostream& os, const Position& pos);

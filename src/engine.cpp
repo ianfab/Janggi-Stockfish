@@ -110,14 +110,9 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 
     options.add("UCI_ShowWDL", Option(false));
 
-    // Accepted for compatibility with GUIs and tools (e.g. Fairy-Stockfish based);
-    // only Janggi is supported, so any other value is rejected.
-    options.add(  //
-      "UCI_Variant", Option("janggi", [](const Option& o) -> std::optional<std::string> {
-          if (std::string(o) != "janggi")
-              return "UCI_Variant: only 'janggi' is supported.";
-          return std::nullopt;
-      }));
+    // Accepted for compatibility with GUIs and tools (e.g. variantfishtest, which reads the
+    // "var" list); only Janggi is supported.
+    options.add("UCI_Variant", Option("janggi", "janggi"));
 
     options.add(  //
       "Use NNUE", Option(true, [](const Option& o) {

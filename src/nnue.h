@@ -49,6 +49,19 @@ struct Accumulator {
     bool computed[COLOR_NB];
 };
 
+// Cache of the last refreshed accumulator per perspective and general square ("finny table"):
+// a refresh only has to apply the difference between the cached and the current board.
+struct RefreshEntry {
+    alignas(64) i16 acc[FtHalfDims];
+    alignas(32) i32 psqt[PsqtBuckets];
+    Piece board[SQUARE_NB];
+    u32   generation;  // matches the loaded network, 0 = unused
+};
+
+struct RefreshCache {
+    RefreshEntry entry[COLOR_NB][9];  // [perspective][general square bucket]
+};
+
 // Global switch ("Use NNUE" option)
 extern bool use;
 

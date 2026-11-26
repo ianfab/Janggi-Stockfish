@@ -180,27 +180,80 @@ inline int feature(Color persp, Piece pc, Square s, int kb) {
 inline const i16* ft_row(int idx) { return net->ftWeight + usize(idx) * FtHalfDims; }
 inline const i32* psqt_row(int idx) { return net->psqtWeight + usize(idx) * PsqtBuckets; }
 
+u32 generation = 0;  // identifies the loaded network, for the refresh caches
+
+constexpr int Block = 64;  // int16 values processed in registers at a time
+
+// acc = in + sum(add rows) - sum(sub rows), also for the PSQT part
+void apply(i16* out, const i16* in, const i16* const* add, int na, const i16* const* sub, int ns) {
+    for (int j0 = 0; j0 < FtHalfDims; j0 += Block)
+    {
+        i16 t[Block];
+        for (int j = 0; j < Block; ++j)
+            t[j] = in[j0 + j];
+        for (int k = 0; k < na; ++k)
+            for (int j = 0; j < Block; ++j)
+                t[j] = i16(t[j] + add[k][j0 + j]);
+        for (int k = 0; k < ns; ++k)
+            for (int j = 0; j < Block; ++j)
+                t[j] = i16(t[j] - sub[k][j0 + j]);
+        for (int j = 0; j < Block; ++j)
+            out[j0 + j] = t[j];
+    }
+}
+
 void refresh(const Position& pos, Accumulator& a, Color persp, int kb) {
 
-    i16* out = a.acc[persp];
-    i32* ps  = a.psqt[persp];
+    RefreshEntry& e = pos.refresh_cache().entry[persp][kb / PlaneSize];
 
-    std::memcpy(out, net->ftBias, sizeof(net->ftBias));
-    for (int b = 0; b < PsqtBuckets; ++b)
-        ps[b] = 0;
-
-    const auto& board = pos.piece_array();
-    for (Bitboard bb = pos.pieces(); bb;)
+    if (e.generation != generation)
     {
-        const Square s   = pop_lsb(bb);
-        const int    idx = feature(persp, board[s], s, kb);
-        const i16*   w   = ft_row(idx);
-        for (int j = 0; j < FtHalfDims; ++j)
-            out[j] = i16(out[j] + w[j]);
-        const i32* pw = psqt_row(idx);
-        for (int b = 0; b < PsqtBuckets; ++b)
-            ps[b] += pw[b];
+        std::memcpy(e.acc, net->ftBias, sizeof(e.acc));
+        std::memset(e.psqt, 0, sizeof(e.psqt));
+        std::memset(e.board, 0, sizeof(e.board));
+        e.generation = generation;
     }
+
+    // Features that differ between the cached board and the current one
+    const auto&  board = pos.piece_array();
+    const i16*   addRows[32 + 2];
+    const i16*   subRows[32 + 2];
+    const i32*   addPs[32 + 2];
+    const i32*   subPs[32 + 2];
+    int          na = 0, ns = 0;
+
+    for (Square s = SQ_A1; s <= SQ_I10; ++s)
+    {
+        const Piece o = e.board[s], n = board[s];
+        if (o == n)
+            continue;
+        if (o != NO_PIECE)
+        {
+            const int idx = feature(persp, o, s, kb);
+            subRows[ns]   = ft_row(idx);
+            subPs[ns++]   = psqt_row(idx);
+        }
+        if (n != NO_PIECE)
+        {
+            const int idx = feature(persp, n, s, kb);
+            addRows[na]   = ft_row(idx);
+            addPs[na++]   = psqt_row(idx);
+        }
+    }
+    // the cached board holds at most 32 pieces, as does the current one
+    assert(na <= 32 + 2 && ns <= 32 + 2);
+
+    apply(e.acc, e.acc, addRows, na, subRows, ns);
+    for (int k = 0; k < na; ++k)
+        for (int b = 0; b < PsqtBuckets; ++b)
+            e.psqt[b] += addPs[k][b];
+    for (int k = 0; k < ns; ++k)
+        for (int b = 0; b < PsqtBuckets; ++b)
+            e.psqt[b] -= subPs[k][b];
+    std::memcpy(e.board, board.data(), sizeof(e.board));
+
+    std::memcpy(a.acc[persp], e.acc, sizeof(e.acc));
+    std::memcpy(a.psqt[persp], e.psqt, sizeof(e.psqt));
     a.computed[persp] = true;
 }
 
@@ -552,6 +605,7 @@ bool install(const u8* data, usize size, const std::string& name, std::string& e
         aligned_large_pages_free(net);
     net     = n;
     netName = name;
+    ++generation;
     return true;
 }
 

@@ -61,7 +61,7 @@ class Engine:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--engine', default=os.path.join(here, '..', 'src', 'stockfish'))
-    ap.add_argument('--net', default=os.path.join(here, '..', 'src', 'janggi-9991472750de.nnue'))
+    ap.add_argument('--net', default=os.path.join(here, '..', 'src', 'janggi-fsfhka9x10-g1b-20261126-b9438664.nnue'))
     ap.add_argument('--games', type=int, default=6)
     ap.add_argument('--plies', type=int, default=120)
     ap.add_argument('--seed', type=int, default=1)

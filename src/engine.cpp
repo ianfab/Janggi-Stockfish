@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "evaluate.h"
+#include "nnue.h"
 #include "misc.h"
 #include "numa.h"
 #include "perft.h"
@@ -117,6 +118,22 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
               return "UCI_Variant: only 'janggi' is supported.";
           return std::nullopt;
       }));
+
+    options.add(  //
+      "Use NNUE", Option(true, [](const Option& o) {
+          Eval::NNUE::use = bool(o);
+          return std::nullopt;
+      }));
+
+    // The default network is embedded into the binary
+    options.add(  //
+      "EvalFile", Option(Eval::NNUE::EvalFileDefaultName, [this](const Option& o) {
+          wait_for_search_finished();
+          return Eval::NNUE::load(std::string(o), binaryDirectory.string());
+      }));
+
+    if (auto msg = Eval::NNUE::load(Eval::NNUE::EvalFileDefaultName, binaryDirectory.string()))
+        sync_cout << *msg << sync_endl;
 
     threads.clear();
     resize_threads();

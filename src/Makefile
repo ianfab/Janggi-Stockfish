@@ -79,13 +79,13 @@ PGOBENCH = $(RUN_PREFIX) ./$(EXE) bench
 SRCS = attacks.cpp benchmark.cpp bitboard.cpp evaluate.cpp main.cpp \
 	misc.cpp movegen.cpp movepick.cpp position.cpp \
 	search.cpp thread.cpp timeman.cpp tt.cpp uci.cpp ucioption.cpp tune.cpp \
-	engine.cpp score.cpp memory.cpp
+	engine.cpp score.cpp memory.cpp nnue.cpp
 
 OTHER_SRCS =
 
 HEADERS = attacks.h benchmark.h bitboard.h evaluate.h misc.h movegen.h movepick.h history.h \
 		position.h search.h thread.h thread_native.h timeman.h \
-		tt.h tune.h types.h uci.h ucioption.h perft.h engine.h score.h numa.h memory.h shm.h shm_unix.h
+		tt.h tune.h types.h uci.h ucioption.h perft.h engine.h score.h numa.h memory.h shm.h shm_unix.h nnue.h
 
 OBJS = $(notdir $(SRCS:.cpp=.o))
 
@@ -1007,7 +1007,7 @@ help:
 	echo "profile-build           > standard build with profile-guided optimization" && \
 	echo "build                   > skip profile-guided optimization" && \
 	echo "macos-lipo              > macOS x86-64 + Apple silicon universal binary" && \
-	echo "net                     > (no-op) there is no network to download yet" && \
+	echo "net                     > (no-op) the network is part of the repository" && \
 	echo "strip                   > Strip executable" && \
 	echo "install                 > Install executable" && \
 	echo "clean                   > Clean up" && \
@@ -1221,10 +1221,12 @@ universalclean:
 	@rm -rf "$(TEMP_DIR)"
 	@rm -f universal/network_dump.inc
 
-# The hand-crafted evaluation has no network to download. The target is kept so
-# that scripts calling 'make net' keep working; see README.md for the NNUE plan.
+# The network ($(NET_FILE)) is committed to the repository and embedded into the
+# binary, so nothing is downloaded. The target is kept so that scripts calling
+# 'make net' keep working.
 net:
-	@echo "Nothing to download: this engine currently uses a hand-crafted evaluation."
+	@test -f $(NET_FILE) || { echo "Missing network file $(NET_FILE)"; exit 1; }
+	@echo "Using the network $(NET_FILE) from the repository (nothing to download)."
 
 format:
 	$(CLANG-FORMAT) -i $(SRCS) $(OTHER_SRCS) $(HEADERS) -style=file
@@ -1399,6 +1401,11 @@ compile_cmd = $(strip $(CXX) $(CPPFLAGS) $(CXXFLAGS) $(git_metadata)) $(1) -c -o
 
 misc.o: git_metadata := $(if $(GIT_SHA),-DGIT_SHA=$(GIT_SHA)) $(if $(GIT_DATE),-DGIT_DATE=$(GIT_DATE)) $(if $(GIT_DIFFINDEX),-DGIT_DIFFINDEX=$(GIT_DIFFINDEX))
 misc.o: compile_date := $(COMPILER_DATE)
+
+# The default network is embedded into nnue.o with .incbin (no download needed)
+NET_FILE = janggi-9991472750de.nnue
+nnue.o: $(NET_FILE)
+CXXFLAGS += -DNNUE_EMBED_DIR=$(CURDIR)
 
 ifeq ($(ANALYZE_ONLY),yes)
 %.o: $$(source_file) FORCE

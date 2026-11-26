@@ -23,6 +23,7 @@
 #include <iomanip>
 #include <sstream>
 
+#include "nnue.h"
 #include "position.h"
 #include "types.h"
 
@@ -81,7 +82,16 @@ Value evaluate(const Position& pos) {
 
     constexpr Value Tempo = 15;
 
-    Value v = pos.psq_score() + Tempo;
+    Value v;
+    if (NNUE::applicable(pos))
+    {
+        // Same output scaling as Fairy-Stockfish: the net is trained in "FSF internal units"
+        // (208 == one soldier-ish pawn); scale with the remaining major material.
+        const int scale = 903 + 32 * pos.non_pawn_material() / 1024;
+        v               = NNUE::evaluate(pos, true) * scale / 1024;
+    }
+    else
+        v = pos.psq_score() + Tempo;
 
     // Damp the evaluation when the fifty-move adjudication gets close
     v -= v * pos.rule50_count() / 400;
@@ -92,8 +102,11 @@ Value evaluate(const Position& pos) {
 
 std::string trace(const Position& pos) {
     std::ostringstream ss;
-    ss << "Hand-crafted evaluation (material + piece-square), side to move: " << evaluate(pos)
-       << " (internal units)\n";
+    const Value        hce = pos.psq_score();
+    ss << "Hand-crafted evaluation (material + piece-square), side to move: " << hce
+       << " (internal units)\n"
+       << NNUE::trace(pos) << "Final evaluation " << evaluate(pos)
+       << " (internal units, side to move) [" << (NNUE::applicable(pos) ? "NNUE" : "HCE") << "]\n";
     return ss.str();
 }
 

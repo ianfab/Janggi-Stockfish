@@ -13,6 +13,7 @@
 #include "../src/attacks.h"
 #include "../src/evaluate.h"
 #include "../src/movegen.h"
+#include "../src/nnue.h"
 #include "../src/position.h"
 #include "../src/uci.h"
 
@@ -83,6 +84,60 @@ static void test_position(const std::string& fen) {
     }
 }
 
+
+// The incrementally updated NNUE accumulators (lazy, with refreshes on general moves) must give
+// the same output as a from-scratch evaluation, along random playouts with undo/redo.
+static u64 rngState = 0x9E3779B97F4A7C15ULL;
+static u64 rnd() {
+    rngState ^= rngState << 13;
+    rngState ^= rngState >> 7;
+    rngState ^= rngState << 17;
+    return rngState;
+}
+
+static int nnueChecks = 0;
+
+static void test_nnue_incremental(const std::string& fen) {
+    if (!Eval::NNUE::loaded())
+        return;
+    Position pos;
+    if (pos.set(fen))
+        return;
+    std::vector<Move> played;
+    for (int ply = 0; ply < 120; ++ply)
+    {
+        if (pos.is_immediate_game_end())
+            break;
+        MoveList<ALL> ml(pos);
+        if (ml.size() == 0)
+            break;
+        // undo a few plies from time to time and re-evaluate before going on
+        if (!played.empty() && rnd() % 8 == 0)
+        {
+            int n = 1 + rnd() % std::min<size_t>(3, played.size());
+            while (n--)
+            {
+                pos.undo_move(played.back());
+                played.pop_back();
+            }
+            continue;
+        }
+        Move m = *(ml.begin() + rnd() % ml.size());
+        pos.do_move(m);
+        played.push_back(m);
+
+        // evaluate only some nodes so that chains of lazy updates get exercised
+        if (rnd() % 3 == 0)
+            continue;
+        Position fresh;
+        fresh.set(pos.fen());
+        ++nnueChecks;
+        for (bool adj : {false, true})
+            CHECK(Eval::NNUE::evaluate(pos, adj) == Eval::NNUE::evaluate(fresh, adj),
+                  "NNUE incremental mismatch (" << adj << ") " << pos.fen());
+    }
+}
+
 static bool see(const std::string& fen, const std::string& mv, int thr) {
     Position pos;
     if (pos.set(fen)) { std::cout << "bad fen " << fen << std::endl; ++failures; return false; }
@@ -95,6 +150,7 @@ int main() {
     Attacks::init();
     Eval::init();
     Position::init();
+    Eval::NNUE::load(Eval::NNUE::EvalFileDefaultName, "");
 
     std::string line;
     int n = 0;
@@ -102,9 +158,11 @@ int main() {
         if (!line.empty())
         {
             test_position(line);
+            test_nnue_incremental(line);
             ++n;
         }
-    std::cout << n << " positions checked" << std::endl;
+    std::cout << n << " positions checked, " << nnueChecks << " NNUE incremental evaluations compared"
+              << std::endl;
 
     // SEE
     {

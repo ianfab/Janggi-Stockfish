@@ -29,6 +29,7 @@
 #include "attacks.h"
 #include "bitboard.h"
 #include "misc.h"
+#include "nnue.h"
 #include "types.h"
 
 namespace Stockfish {
@@ -39,7 +40,7 @@ struct SharedHistories;
 // its previous state when we retract a move. All StateInfo objects live in a
 // ring buffer inside the Position (see stateInfos).
 
-struct StateInfo {
+struct alignas(64) StateInfo {
 
     // Copied when making a move
     Key   pawnKey;
@@ -59,7 +60,11 @@ struct StateInfo {
     int        repetition;
     bool       bikjang;  // the two kings face each other on an open file
     bool       pass;     // the move that led here was a pass
-    DirtyPiece dirtyPiece;
+    bool       noPrev;   // no predecessor state to update the accumulator from
+    DirtyPiece dirtyPiece;  // pieces changed by the last move (pc == NO_PIECE: null move)
+
+    // NNUE accumulator, computed lazily (see nnue.cpp)
+    Eval::NNUE::Accumulator acc;
 };
 
 // This error should be used whenever a position is suspected to be unsupported
@@ -163,6 +168,9 @@ class Position {
     void put_piece(Piece pc, Square s);
     void remove_piece(Square s);
 
+    // State n plies back (0: the current state), used by the NNUE accumulator updates
+    StateInfo* state(int n = 0) const { return prev_state(n); }
+
    private:
     // Initialization helpers (used while setting up a position)
     void set_state() const;
@@ -171,10 +179,10 @@ class Position {
 
     // Other helpers
     void move_piece(Square from, Square to);
+    StateInfo* prev_state(int n = 1) const { return &stateInfos[(stateIdx - n) & (MAX_HIST - 1)]; }
     template<bool AfterMove = false>
     Key adjust_key50(Key k) const;
 
-    StateInfo* prev_state(int n = 1) const { return &stateInfos[(stateIdx - n) & (MAX_HIST - 1)]; }
 
     // Data members
     std::array<Piece, SQUARE_NB>        board;

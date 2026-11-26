@@ -1,0 +1,681 @@
+/*
+  Janggi-Stockfish, a UCI Janggi engine derived from Stockfish.
+  Copyright (C) 2004-2026 The Stockfish developers (see AUTHORS file)
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// Evaluation with the Fairy-Stockfish Janggi network. See docs/NNUE.md for the
+// file format and feature definition; tests/fsf_nnue_ref.py is the executable spec.
+
+#include "nnue.h"
+
+#include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <vector>
+
+#include "memory.h"
+#include "misc.h"
+#include "position.h"
+
+#if defined(USE_AVX512) || defined(USE_AVX2)
+    #include <immintrin.h>
+#endif
+
+// ---------------------------------------------------------------------------------------
+// Embedded default network
+// ---------------------------------------------------------------------------------------
+#if !defined(NNUE_EMBEDDING_OFF) && (defined(__GNUC__) || defined(__clang__)) \
+  && !defined(_MSC_VER)
+
+    // .incbin is resolved by the assembler, which with LTO does not run in the source
+    // directory: the Makefile passes the absolute source directory in NNUE_EMBED_DIR.
+    #ifndef NNUE_EMBED_DIR
+        #define NNUE_EMBED_DIR .
+    #endif
+    #define NNUE_STR2(x) #x
+    #define NNUE_STR(x) NNUE_STR2(x)
+    #define NNUE_EMBED_FILE NNUE_STR(NNUE_EMBED_DIR) "/janggi-9991472750de.nnue"
+
+    #if defined(__APPLE__)
+        #define NNUE_SYM(x) "_" #x
+        #define NNUE_SECTION ".const_data\n"
+    #elif defined(_WIN32)
+        #define NNUE_SYM(x) #x
+        #define NNUE_SECTION ".section .rdata,\"dr\"\n"
+    #else
+        #define NNUE_SYM(x) #x
+        #define NNUE_SECTION ".section .rodata\n"
+    #endif
+
+__asm__(NNUE_SECTION ".balign 64\n"
+        ".global " NNUE_SYM(gEmbeddedNNUEData) "\n" NNUE_SYM(gEmbeddedNNUEData) ":\n"
+        ".incbin \"" NNUE_EMBED_FILE "\"\n"
+        ".global " NNUE_SYM(gEmbeddedNNUEEnd) "\n" NNUE_SYM(gEmbeddedNNUEEnd) ":\n"
+        ".byte 0\n"
+        ".text\n");
+
+extern "C" {
+extern const unsigned char gEmbeddedNNUEData[];
+extern const unsigned char gEmbeddedNNUEEnd[];
+}
+    #define NNUE_HAVE_EMBEDDED 1
+#else
+    #define NNUE_HAVE_EMBEDDED 0
+#endif
+
+namespace Stockfish::Eval::NNUE {
+
+bool use = true;
+
+namespace {
+
+constexpr u32 FileVersion = 0x7AF32F20;
+constexpr u32 FileHash    = 0x3C103E72;
+constexpr u32 FtHash      = 0x5F2348B8;
+constexpr u32 StackHash   = 0x633376CA;
+
+constexpr int KingBuckets = 9;
+constexpr int PlaneSize   = 13 * SQUARE_NB;  // 1170 features per king bucket
+static_assert(KingBuckets * PlaneSize == FtInputDims);
+
+constexpr int WeightScaleBits = 6;
+constexpr int OutputScale     = 16;
+constexpr int MaxPieces       = 32;  // pieces in the start position
+
+constexpr int L0In = 2 * FtHalfDims, L0Out = 16, L1In = 16, L1Out = 32, L2In = 32;
+
+// One layer stack. Weights are stored in "chunked" form [input/4][output][4] so that
+// four input bytes are multiplied with four weights of every output at once.
+struct Stack {
+    alignas(64) i8 w0[(L0In / 4) * L0Out * 4];
+    alignas(64) i32 b0[L0Out];
+    alignas(64) i8 w1[(L1In / 4) * L1Out * 4];
+    alignas(64) i32 b1[L1Out];
+    alignas(64) i8 w2[L2In];
+    i32            b2;
+};
+
+struct Network {
+    alignas(64) i16 ftBias[FtHalfDims];
+    alignas(64) i16 ftWeight[FtInputDims * FtHalfDims];
+    alignas(64) i32 psqtWeight[FtInputDims * PsqtBuckets];
+    Stack stacks[LayerStacks];
+};
+
+Network*    net = nullptr;
+std::string netName;
+
+// ---- Feature indexing ----------------------------------------------------------------
+
+// Plane order = FSF piece type order: rook, cannon, soldier, horse, elephant, advisor, king
+constexpr int PlaneOf(PieceType pt) {
+    switch (pt)
+    {
+    case ROOK :
+        return 0;
+    case CANNON :
+        return 1;
+    case PAWN :
+        return 2;
+    case KNIGHT :
+        return 3;
+    case BISHOP :
+        return 4;
+    case ADVISOR :
+        return 5;
+    default :
+        return 6;
+    }
+}
+
+struct Tables {
+    int orient[COLOR_NB][SQUARE_NB];   // square as seen from the perspective
+    int pieceOff[COLOR_NB][PIECE_NB];  // plane offset of a piece as seen from the perspective
+    int kingBucket[COLOR_NB][SQUARE_NB];  // feature offset of the bucket of the perspective's general
+
+    Tables() {
+        for (Color c : {WHITE, BLACK})
+        {
+            for (Square s = SQ_A1; s <= SQ_I10; ++s)
+            {
+                const Square o = relative_square(c, s);
+                orient[c][s]   = o;
+                const int f = file_of(o), r = rank_of(o);
+                kingBucket[c][s] = (r < 3 && f >= 3 && f <= 5) ? (r * 3 + f - 3) * PlaneSize : -1;
+            }
+            for (Color pc : {WHITE, BLACK})
+                for (PieceType pt : {ROOK, ADVISOR, CANNON, PAWN, KNIGHT, BISHOP, KING})
+                {
+                    const int i = PlaneOf(pt);
+                    pieceOff[c][make_piece(pc, pt)] =
+                      (pt == KING ? 12 : 2 * i + (pc != c)) * SQUARE_NB;
+                }
+        }
+    }
+};
+
+const Tables T;
+
+inline int feature(Color persp, Piece pc, Square s, int kb) {
+    return T.orient[persp][s] + T.pieceOff[persp][pc] + kb;
+}
+
+// ---- Accumulator updates -------------------------------------------------------------
+
+inline const i16* ft_row(int idx) { return net->ftWeight + usize(idx) * FtHalfDims; }
+inline const i32* psqt_row(int idx) { return net->psqtWeight + usize(idx) * PsqtBuckets; }
+
+void refresh(const Position& pos, Accumulator& a, Color persp, int kb) {
+
+    i16* out = a.acc[persp];
+    i32* ps  = a.psqt[persp];
+
+    std::memcpy(out, net->ftBias, sizeof(net->ftBias));
+    for (int b = 0; b < PsqtBuckets; ++b)
+        ps[b] = 0;
+
+    const auto& board = pos.piece_array();
+    for (Bitboard bb = pos.pieces(); bb;)
+    {
+        const Square s   = pop_lsb(bb);
+        const int    idx = feature(persp, board[s], s, kb);
+        const i16*   w   = ft_row(idx);
+        for (int j = 0; j < FtHalfDims; ++j)
+            out[j] = i16(out[j] + w[j]);
+        const i32* pw = psqt_row(idx);
+        for (int b = 0; b < PsqtBuckets; ++b)
+            ps[b] += pw[b];
+    }
+    a.computed[persp] = true;
+}
+
+// Does the move that led to this state leave the features of 'persp' untouched?
+inline bool no_change(const StateInfo* s) { return s->pass || s->dirtyPiece.pc == NO_PIECE; }
+
+inline bool moves_general(const StateInfo* s, Color persp) {
+    return !s->pass && s->dirtyPiece.pc == make_piece(persp, KING);
+}
+
+// Incremental update: 'to' is the child state of 'from'
+void step(const StateInfo* from, StateInfo* to, Color persp, int kb) {
+
+    const Accumulator& fa = from->acc;
+    Accumulator&       ta = to->acc;
+    i16* __restrict out   = ta.acc[persp];
+    const i16* __restrict in = fa.acc[persp];
+
+    if (no_change(to))
+    {
+        std::memcpy(out, in, sizeof(ta.acc[persp]));
+        std::memcpy(ta.psqt[persp], fa.psqt[persp], sizeof(ta.psqt[persp]));
+        ta.computed[persp] = true;
+        return;
+    }
+
+    const DirtyPiece& d   = to->dirtyPiece;
+    const int         add = feature(persp, d.pc, d.to, kb);
+    const int         sub = feature(persp, d.pc, d.from, kb);
+    const i16*        wa  = ft_row(add);
+    const i16*        ws  = ft_row(sub);
+    const i32*        pa  = psqt_row(add);
+    const i32*        pb  = psqt_row(sub);
+    i32*              po  = ta.psqt[persp];
+    const i32*        pi  = fa.psqt[persp];
+
+    if (d.remove_sq != SQ_NONE)
+    {
+        const int  rem = feature(persp, d.remove_pc, d.remove_sq, kb);
+        const i16* wr  = ft_row(rem);
+        const i32* pr  = psqt_row(rem);
+        for (int j = 0; j < FtHalfDims; ++j)
+            out[j] = i16(in[j] + wa[j] - ws[j] - wr[j]);
+        for (int b = 0; b < PsqtBuckets; ++b)
+            po[b] = pi[b] + pa[b] - pb[b] - pr[b];
+    }
+    else
+    {
+        for (int j = 0; j < FtHalfDims; ++j)
+            out[j] = i16(in[j] + wa[j] - ws[j]);
+        for (int b = 0; b < PsqtBuckets; ++b)
+            po[b] = pi[b] + pa[b] - pb[b];
+    }
+    ta.computed[persp] = true;
+}
+
+constexpr int MaxWalkBack = 48;
+
+void update_accumulator(const Position& pos, Color persp) {
+
+    StateInfo* cur = pos.state();
+    if (cur->acc.computed[persp])
+        return;
+
+    const int kb = T.kingBucket[persp][pos.king_square(persp)];
+    assert(kb >= 0);
+
+    // Walk back to the most recent state with a usable accumulator
+    int n = 0;
+    for (const StateInfo* s = cur;; s = pos.state(++n))
+    {
+        if (s->acc.computed[persp])
+            break;
+        if (s->noPrev || moves_general(s, persp) || n >= MaxWalkBack)
+        {
+            refresh(pos, cur->acc, persp, kb);
+            return;
+        }
+    }
+
+    for (int i = n - 1; i >= 0; --i)
+        step(pos.state(i + 1), pos.state(i), persp, kb);
+}
+
+// ---- Network propagation -------------------------------------------------------------
+
+inline u32 load32(const u8* p) {
+    u32 v;
+    std::memcpy(&v, p, 4);
+    return v;
+}
+
+#if defined(USE_AVX512)
+
+inline __m512i dpbusd(__m512i acc, __m512i a, __m512i b) {
+    #if defined(USE_VNNI)
+    return _mm512_dpbusd_epi32(acc, a, b);
+    #else
+    return _mm512_add_epi32(acc, _mm512_madd_epi16(_mm512_maddubs_epi16(a, b), _mm512_set1_epi16(1)));
+    #endif
+}
+
+// out[16] = b0 + W0 . x  (1024 inputs)
+inline void fc0(const Stack& L, const u8* x, i32* out) {
+    const __m512i* W = reinterpret_cast<const __m512i*>(L.w0);
+    __m512i a0 = _mm512_load_si512(L.b0), a1 = _mm512_setzero_si512(), a2 = a1, a3 = a1;
+    for (int i = 0; i < L0In / 4; i += 4)
+    {
+        a0 = dpbusd(a0, _mm512_set1_epi32(int(load32(x + 4 * i))), W[i]);
+        a1 = dpbusd(a1, _mm512_set1_epi32(int(load32(x + 4 * i + 4))), W[i + 1]);
+        a2 = dpbusd(a2, _mm512_set1_epi32(int(load32(x + 4 * i + 8))), W[i + 2]);
+        a3 = dpbusd(a3, _mm512_set1_epi32(int(load32(x + 4 * i + 12))), W[i + 3]);
+    }
+    _mm512_store_si512(out, _mm512_add_epi32(_mm512_add_epi32(a0, a1), _mm512_add_epi32(a2, a3)));
+}
+
+// out[32] = b1 + W1 . h (16 inputs)
+inline void fc1(const Stack& L, const u8* h, i32* out) {
+    const __m512i* W = reinterpret_cast<const __m512i*>(L.w1);
+    __m512i a0 = _mm512_load_si512(L.b1), a1 = _mm512_load_si512(L.b1 + 16);
+    for (int i = 0; i < L1In / 4; ++i)
+    {
+        const __m512i q = _mm512_set1_epi32(int(load32(h + 4 * i)));
+        a0              = dpbusd(a0, q, W[2 * i]);
+        a1              = dpbusd(a1, q, W[2 * i + 1]);
+    }
+    _mm512_store_si512(out, a0);
+    _mm512_store_si512(out + 16, a1);
+}
+
+#elif defined(USE_AVX2)
+
+inline __m256i dpbusd(__m256i acc, __m256i a, __m256i b) {
+    #if defined(USE_AVXVNNI)
+    return _mm256_dpbusd_avx_epi32(acc, a, b);
+    #else
+    return _mm256_add_epi32(acc, _mm256_madd_epi16(_mm256_maddubs_epi16(a, b), _mm256_set1_epi16(1)));
+    #endif
+}
+
+inline void fc0(const Stack& L, const u8* x, i32* out) {
+    const __m256i* W = reinterpret_cast<const __m256i*>(L.w0);
+    __m256i a0 = _mm256_load_si256(reinterpret_cast<const __m256i*>(L.b0));
+    __m256i a1 = _mm256_load_si256(reinterpret_cast<const __m256i*>(L.b0 + 8));
+    __m256i a2 = _mm256_setzero_si256(), a3 = a2;
+    for (int i = 0; i < L0In / 4; i += 2)
+    {
+        const __m256i q0 = _mm256_set1_epi32(int(load32(x + 4 * i)));
+        const __m256i q1 = _mm256_set1_epi32(int(load32(x + 4 * i + 4)));
+        a0               = dpbusd(a0, q0, W[2 * i]);
+        a1               = dpbusd(a1, q0, W[2 * i + 1]);
+        a2               = dpbusd(a2, q1, W[2 * i + 2]);
+        a3               = dpbusd(a3, q1, W[2 * i + 3]);
+    }
+    _mm256_store_si256(reinterpret_cast<__m256i*>(out), _mm256_add_epi32(a0, a2));
+    _mm256_store_si256(reinterpret_cast<__m256i*>(out + 8), _mm256_add_epi32(a1, a3));
+}
+
+inline void fc1(const Stack& L, const u8* h, i32* out) {
+    const __m256i* W = reinterpret_cast<const __m256i*>(L.w1);
+    __m256i        a[4];
+    for (int k = 0; k < 4; ++k)
+        a[k] = _mm256_load_si256(reinterpret_cast<const __m256i*>(L.b1 + 8 * k));
+    for (int i = 0; i < L1In / 4; ++i)
+    {
+        const __m256i q = _mm256_set1_epi32(int(load32(h + 4 * i)));
+        for (int k = 0; k < 4; ++k)
+            a[k] = dpbusd(a[k], q, W[4 * i + k]);
+    }
+    for (int k = 0; k < 4; ++k)
+        _mm256_store_si256(reinterpret_cast<__m256i*>(out + 8 * k), a[k]);
+}
+
+#else  // generic
+
+inline void fc0(const Stack& L, const u8* x, i32* out) {
+    for (int o = 0; o < L0Out; ++o)
+        out[o] = L.b0[o];
+    for (int i = 0; i < L0In / 4; ++i)
+    {
+        const i8* w = L.w0 + i * L0Out * 4;
+        for (int o = 0; o < L0Out; ++o)
+        {
+            int s = 0;
+            for (int k = 0; k < 4; ++k)
+                s += int(x[4 * i + k]) * int(w[4 * o + k]);
+            out[o] += s;
+        }
+    }
+}
+
+inline void fc1(const Stack& L, const u8* h, i32* out) {
+    for (int o = 0; o < L1Out; ++o)
+        out[o] = L.b1[o];
+    for (int i = 0; i < L1In / 4; ++i)
+    {
+        const i8* w = L.w1 + i * L1Out * 4;
+        for (int o = 0; o < L1Out; ++o)
+        {
+            int s = 0;
+            for (int k = 0; k < 4; ++k)
+                s += int(h[4 * i + k]) * int(w[4 * o + k]);
+            out[o] += s;
+        }
+    }
+}
+
+#endif
+
+// Clipped ReLU feature transformer output: [side to move, opponent], 2 * 512 bytes
+inline void transform(const Accumulator& a, Color stm, u8* x) {
+    for (int p = 0; p < 2; ++p)
+    {
+        const i16* in = a.acc[p == 0 ? stm : ~stm];
+        u8*        o  = x + p * FtHalfDims;
+        for (int j = 0; j < FtHalfDims; ++j)
+            o[j] = u8(std::clamp<int>(in[j], 0, 127));
+    }
+}
+
+// Runs layer stack 'bucket' and returns the positional output (raw int32 sum)
+inline int propagate(const Network& n, int bucket, const u8* x) {
+
+    const Stack& L = n.stacks[bucket];
+
+    alignas(64) i32 t0[L0Out];
+    alignas(64) i32 t1[L1Out];
+    alignas(64) u8  h1[L1In];
+    alignas(64) u8  h2[L2In];
+
+    fc0(L, x, t0);
+    for (int i = 0; i < L0Out; ++i)
+        h1[i] = u8(std::clamp(t0[i] >> WeightScaleBits, 0, 127));
+
+    fc1(L, h1, t1);
+    for (int i = 0; i < L1Out; ++i)
+        h2[i] = u8(std::clamp(t1[i] >> WeightScaleBits, 0, 127));
+
+    int sum = L.b2;
+    for (int i = 0; i < L2In; ++i)
+        sum += int(h2[i]) * int(L.w2[i]);
+    return sum;
+}
+
+inline int bucket_of(const Position& pos) {
+    return std::min((popcount(pos.pieces()) - 1) * 8 / MaxPieces, 7);
+}
+
+// psqt part for bucket b (C-style truncating division, as in FSF)
+inline int psqt_part(const Accumulator& a, Color stm, int b) {
+    return (a.psqt[stm][b] - a.psqt[~stm][b]) / 2;
+}
+
+// ---- Loading -------------------------------------------------------------------------
+
+struct Reader {
+    const u8* p;
+    const u8* end;
+    bool      ok = true;
+
+    template<typename T>
+    bool read(T* dst, usize count) {
+        const usize bytes = count * sizeof(T);
+        if (usize(end - p) < bytes)
+            return ok = false;
+        std::memcpy(dst, p, bytes);
+        p += bytes;
+        return true;
+    }
+    bool u32v(u32& v) { return read(&v, 1); }
+};
+
+bool parse(const u8* data, usize size, Network& n, std::string& err) {
+
+    Reader r{data, data + size};
+    u32    version = 0, hash = 0, descLen = 0, ftHash = 0;
+
+    if (!r.u32v(version) || !r.u32v(hash) || !r.u32v(descLen) || version != FileVersion
+        || hash != FileHash || descLen > 4096 || usize(r.end - r.p) < descLen)
+    {
+        err = "unsupported header (expected a Fairy-Stockfish Janggi net, version 7AF32F20)";
+        return false;
+    }
+    r.p += descLen;
+
+    if (!r.u32v(ftHash) || ftHash != FtHash)
+    {
+        err = "feature set mismatch (not the Janggi HalfKAv2 net)";
+        return false;
+    }
+
+    r.read(n.ftBias, FtHalfDims);
+    r.read(n.ftWeight, usize(FtInputDims) * FtHalfDims);
+    r.read(n.psqtWeight, usize(FtInputDims) * PsqtBuckets);
+
+    std::vector<i8> tmp;
+    for (int b = 0; b < LayerStacks && r.ok; ++b)
+    {
+        Stack& L = n.stacks[b];
+        u32    h = 0;
+        if (!r.u32v(h) || h != StackHash)
+        {
+            err = "layer stack hash mismatch";
+            return false;
+        }
+
+        tmp.resize(usize(L0Out) * L0In);
+        r.read(L.b0, L0Out);
+        r.read(tmp.data(), tmp.size());
+        for (int o = 0; o < L0Out; ++o)
+            for (int i = 0; i < L0In; ++i)
+                L.w0[((i / 4) * L0Out + o) * 4 + i % 4] = tmp[usize(o) * L0In + i];
+
+        // fc1 is stored with its 16 inputs padded to 32; the padding is ignored
+        tmp.resize(usize(L1Out) * 32);
+        r.read(L.b1, L1Out);
+        r.read(tmp.data(), tmp.size());
+        for (int o = 0; o < L1Out; ++o)
+            for (int i = 0; i < L1In; ++i)
+                L.w1[((i / 4) * L1Out + o) * 4 + i % 4] = tmp[usize(o) * 32 + i];
+
+        r.read(&L.b2, 1);
+        r.read(L.w2, L2In);
+    }
+
+    if (!r.ok || r.p != r.end)
+    {
+        err = "unexpected file size";
+        return false;
+    }
+    return true;
+}
+
+bool install(const u8* data, usize size, const std::string& name, std::string& err) {
+
+    auto* n = static_cast<Network*>(aligned_large_pages_alloc(sizeof(Network)));
+    if (!n)
+    {
+        err = "out of memory";
+        return false;
+    }
+    std::memset(n, 0, sizeof(Network));
+    if (!parse(data, size, *n, err))
+    {
+        aligned_large_pages_free(n);
+        return false;
+    }
+    if (net)
+        aligned_large_pages_free(net);
+    net     = n;
+    netName = name;
+    return true;
+}
+
+}  // namespace
+
+bool loaded() { return net != nullptr; }
+
+const std::string& loaded_name() { return netName; }
+
+std::optional<std::string> load(const std::string& evalFile, const std::string& binaryDirectory) {
+
+    std::string err;
+    const std::string base = evalFile.substr(evalFile.find_last_of("/\\") == std::string::npos
+                                               ? 0
+                                               : evalFile.find_last_of("/\\") + 1);
+
+#if NNUE_HAVE_EMBEDDED
+    // 1. the embedded default network (when asked for by its plain default name)
+    if (evalFile == EvalFileDefaultName)
+    {
+        if (net && netName == EvalFileDefaultName)
+            return std::nullopt;
+        if (!install(gEmbeddedNNUEData, usize(gEmbeddedNNUEEnd - gEmbeddedNNUEData), base, err))
+            return "info string ERROR: cannot use the embedded network: " + err;
+        return std::nullopt;
+    }
+#endif
+
+    // 2. a network file (as given, or relative to the binary directory)
+    std::vector<std::string> candidates{evalFile};
+    if (!binaryDirectory.empty())
+        candidates.push_back(binaryDirectory + "/" + evalFile);
+
+    for (const auto& path : candidates)
+    {
+        std::ifstream f(path, std::ios::binary | std::ios::ate);
+        if (!f)
+            continue;
+        const std::streamsize size = f.tellg();
+        std::vector<u8>       buf(usize(size > 0 ? size : 0));
+        f.seekg(0);
+        if (size <= 0 || !f.read(reinterpret_cast<char*>(buf.data()), size))
+            continue;
+        if (!install(buf.data(), buf.size(), base, err))
+            return "info string ERROR: cannot use network " + path + ": " + err;
+        return "info string NNUE evaluation using " + path;
+    }
+
+    return "info string ERROR: network file " + evalFile
+         + " not found, using the hand-crafted evaluation";
+}
+
+bool applicable(const Position& pos) {
+    if (!net || !use)
+        return false;
+    for (Color c : {WHITE, BLACK})
+        if (pos.count<KING>(c) != 1 || T.kingBucket[c][pos.king_square(c)] < 0)
+            return false;
+    return true;
+}
+
+Value evaluate(const Position& pos, bool adjusted) {
+
+    assert(applicable(pos));
+
+    update_accumulator(pos, WHITE);
+    update_accumulator(pos, BLACK);
+
+    const Accumulator& a   = pos.state()->acc;
+    const Color        stm = pos.side_to_move();
+    const int          b   = bucket_of(pos);
+
+    alignas(64) u8 x[L0In];
+    transform(a, stm, x);
+
+    const int positional = propagate(*net, b, x);
+    const int psqt       = psqt_part(a, stm, b);
+
+    int ent = 0;
+    if (adjusted)
+    {
+        // FSF shifts weight towards the positional part when the material is balanced
+        const int diff = std::abs(pos.non_pawn_material(WHITE) - pos.non_pawn_material(BLACK));
+        ent            = diff <= 44 ? 7 : 0;
+    }
+    const int sum = ((128 - ent) * psqt + (128 + ent) * positional) / 128;
+    return Value(sum / OutputScale);
+}
+
+std::string trace(const Position& pos) {
+
+    std::ostringstream ss;
+    if (!net)
+    {
+        ss << "NNUE: no network loaded\n";
+        return ss.str();
+    }
+    if (!applicable(pos))
+    {
+        ss << "NNUE: not applicable to this position\n";
+        return ss.str();
+    }
+
+    update_accumulator(pos, WHITE);
+    update_accumulator(pos, BLACK);
+    const Accumulator& a   = pos.state()->acc;
+    const Color        stm = pos.side_to_move();
+    const int          cur = bucket_of(pos);
+
+    alignas(64) u8 x[L0In];
+    transform(a, stm, x);
+
+    ss << "NNUE network " << netName << " (internal units, side to move's point of view)\n";
+    for (int b = 0; b < LayerStacks; ++b)
+    {
+        const int positional = propagate(*net, b, x);
+        const int psqt       = psqt_part(a, stm, b);
+        ss << "NNUE bucket " << b << " psqt " << psqt / OutputScale << " positional "
+           << positional / OutputScale << " total " << (psqt + positional) / OutputScale
+           << (b == cur ? " <-- used" : "") << "\n";
+    }
+    ss << "NNUE evaluation " << evaluate(pos, false) << " (raw), " << evaluate(pos, true)
+       << " (adjusted)\n";
+    return ss.str();
+}
+
+}  // namespace Stockfish::Eval::NNUE

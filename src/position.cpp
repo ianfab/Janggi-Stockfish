@@ -256,6 +256,10 @@ void Position::set_state() const {
     st->repetition                    = 0;
     st->capturedPiece                 = NO_PIECE;
     st->pass                          = false;
+    st->noPrev                        = true;
+    st->dirtyPiece.pc                 = NO_PIECE;
+    st->dirtyPiece.remove_sq          = SQ_NONE;
+    st->acc.computed[WHITE] = st->acc.computed[BLACK] = false;
     st->threats[ALL_PIECES]           = 0;
 
     for (Bitboard b = pieces(); b;)
@@ -556,6 +560,8 @@ void Position::do_move(Move m, bool givesCheck) {
     assert(type_of(captured) != KING);
 
     st->pass                  = pass;
+    st->noPrev                = false;
+    st->acc.computed[WHITE] = st->acc.computed[BLACK] = false;
     st->dirtyPiece.pc         = pc;
     st->dirtyPiece.from       = from;
     st->dirtyPiece.to         = to;
@@ -671,6 +677,10 @@ void Position::do_null_move() {
     st->checkersBB    = 0;
     st->bikjang       = previousSt->bikjang;
     st->pass          = false;
+    st->noPrev        = false;
+    st->acc.computed[WHITE] = st->acc.computed[BLACK] = false;
+    st->dirtyPiece.pc = NO_PIECE;
+    st->dirtyPiece.remove_sq = SQ_NONE;
     st->repetition    = 0;
     st->repWindow     = 0;
     st->pliesFromNull = 0;

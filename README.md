@@ -20,6 +20,7 @@ make -j build ARCH=x86-64-avx2
 ```
 
 `make help` lists the supported architectures and compilers.
+Nothing is downloaded: the default network is part of the repository and embedded into the binary.
 
 ## Using the engine
 
@@ -33,12 +34,20 @@ The exact rules are described in [docs/RULES.md](docs/RULES.md). Notation:
 
 Besides the UCI commands there are `d` (show the position), `eval`, `bench` and `go perft N`.
 
+## Evaluation
+
+The engine evaluates positions with an efficiently updatable neural network (NNUE) in the format of the
+Fairy-Stockfish Janggi networks, see [docs/NNUE.md](docs/NNUE.md).
+Another network can be loaded with the option `EvalFile`. With `Use NNUE` set to false the engine uses a simple
+evaluation from material and piece-square tables.
+
 ## Tests
 
 * `tests/perft.sh`: move counts of a set of positions
-* `tests/unit_test.sh`: consistency of move generation, legality, check detection
+* `tests/unit_test.sh`: consistency of move generation, legality, check detection and the accumulator updates
 * `tests/perft_compare.py`, `tests/gameend_compare.py`: comparison of the move generation and of the end of the game
   with Fairy-Stockfish (binary) and pyffish
+* `tests/nnue_exact.py`: comparison of the network output with a reference implementation in Python
 
 Every commit that changes the search or the evaluation states the node count of `bench` in its message.
 

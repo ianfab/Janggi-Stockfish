@@ -1,0 +1,80 @@
+/*
+  Janggi-Stockfish, a UCI Janggi engine derived from Stockfish.
+  Copyright (C) 2004-2026 The Stockfish developers (see AUTHORS file)
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// NNUE evaluation with the Fairy-Stockfish Janggi network format
+// (HalfKAv2-style features, 512x2 -> 16 -> 32 -> 1, 8 layer stacks / PSQT buckets).
+// The exact file format is documented in docs/NNUE.md.
+
+#ifndef NNUE_H_INCLUDED
+#define NNUE_H_INCLUDED
+
+#include <optional>
+#include <string>
+
+#include "types.h"
+
+namespace Stockfish {
+
+class Position;
+
+namespace Eval::NNUE {
+
+// Default network, embedded into the binary (unless built with NNUE_EMBEDDING_OFF)
+constexpr const char* EvalFileDefaultName = "janggi-9991472750de.nnue";
+
+constexpr int FtHalfDims   = 512;    // feature transformer outputs per perspective
+constexpr int FtInputDims  = 10530;  // 9 king buckets * (13 piece planes * 90 squares)
+constexpr int PsqtBuckets  = 8;
+constexpr int LayerStacks  = 8;
+
+// Per-position accumulator (one per StateInfo). Both perspectives are updated lazily.
+struct Accumulator {
+    alignas(64) i16 acc[COLOR_NB][FtHalfDims];
+    alignas(32) i32 psqt[COLOR_NB][PsqtBuckets];
+    bool computed[COLOR_NB];
+};
+
+// Global switch ("Use NNUE" option)
+extern bool use;
+
+// True if a network is loaded
+bool loaded();
+
+// Name of the loaded network ("" if none)
+const std::string& loaded_name();
+
+// Loads the network from file or, if the name equals the default name and no such
+// file exists, from the embedded data. Returns an info/error message.
+std::optional<std::string> load(const std::string& evalFile, const std::string& binaryDirectory);
+
+// True if the net can evaluate this position (network loaded, both generals in their palace)
+bool applicable(const Position& pos);
+
+// Network output from the side to move's point of view in internal units
+// (as Fairy-Stockfish: 208 == one soldier-ish "pawn"). 'adjusted' mixes PSQT and
+// positional parts as FSF does for search. The position must be 'applicable'.
+Value evaluate(const Position& pos, bool adjusted);
+
+// Detailed per-bucket output for the "eval" command
+std::string trace(const Position& pos);
+
+}  // namespace Eval::NNUE
+
+}  // namespace Stockfish
+
+#endif  // #ifndef NNUE_H_INCLUDED

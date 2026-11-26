@@ -28,7 +28,7 @@ cat << EOF > repeat.exp
  send "go nodes \$nodes\n"
  expect "bestmove"
 
- send "position startpos moves e2e4 e7e6\n"
+ send "position startpos moves e4e5 e7e6\n"
  send "go nodes \$nodes\n"
  expect "bestmove"
 
@@ -37,7 +37,7 @@ cat << EOF > repeat.exp
  send "go nodes \$nodes\n"
  expect "bestmove"
 
- send "position startpos moves e2e4 e7e6\n"
+ send "position startpos moves e4e5 e7e6\n"
  send "go nodes \$nodes\n"
  expect "bestmove"
 

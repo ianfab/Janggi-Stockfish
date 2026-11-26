@@ -18,96 +18,189 @@
 
 #include "attacks.h"
 
-#include <array>
-
-#include "misc.h"
+#include <algorithm>
+#include <cstdlib>
 
 namespace Stockfish::Attacks {
 
-static constexpr Bitboard line_mask(Square sq, Direction d1, Direction d2) {
-    Bitboard mask = 0;
-    for (Direction d : {d1, d2})
+Bitboard     RayBB[4][SQUARE_NB];
+Square       DiagPath[SQUARE_NB][4][2];
+Bitboard     PalaceStepBB[SQUARE_NB];
+Bitboard     RookPseudoBB[SQUARE_NB];
+Bitboard     PawnAttackBB[COLOR_NB][SQUARE_NB];
+Bitboard     PawnAttackersBB[COLOR_NB][SQUARE_NB];
+Bitboard     HorseDestBB[SQUARE_NB][4];
+Square       HorseLegSq[SQUARE_NB][4];
+ElephantMove ElephantMoves[SQUARE_NB][8];
+int          ElephantMoveCount[SQUARE_NB];
+Square       LeapLeg1[2][SQUARE_NB][SQUARE_NB];
+Square       LeapLeg2[2][SQUARE_NB][SQUARE_NB];
+Bitboard     LeaperFromBB[2][SQUARE_NB];
+
+namespace {
+
+bool on_board(int f, int r) { return f >= 0 && f < FILE_NB && r >= 0 && r < RANK_NB; }
+
+Square sq(int f, int r) { return make_square(File(f), Rank(r)); }
+
+// The two palace squares s1 -> s2 are linked by a diagonal line step
+bool diag_step_ok(int f, int r, int df, int dr) {
+    int nf = f + df, nr = r + dr;
+    if (!on_board(nf, nr))
+        return false;
+    Square from = sq(f, r), to = sq(nf, nr);
+    return (DiagNodesBB & from) && (DiagNodesBB & to) && ((AnyPalaceBB & from) && (AnyPalaceBB & to))
+        && (rank_of(from) <= RANK_3) == (rank_of(to) <= RANK_3);
+}
+
+}  // namespace
+
+void init() {
+
+    static bool done = false;
+    if (done)
+        return;
+    done = true;
+
+    for (Square s = SQ_A1; s <= SQ_I10; ++s)
     {
-        Square s = sq;
-        while (Bitboard dest = safe_destination(s, d))
+        int f = file_of(s), r = rank_of(s);
+
+        // Rays
+        const int df[4] = {0, 1, 0, -1}, dr[4] = {1, 0, -1, 0};
+        for (int d = 0; d < 4; ++d)
         {
-            mask |= dest;
-            s += d;
+            Bitboard b = 0;
+            for (int nf = f + df[d], nr = r + dr[d]; on_board(nf, nr); nf += df[d], nr += dr[d])
+                b |= sq(nf, nr);
+            RayBB[d][s] = b;
+        }
+
+        // Palace diagonal paths: NE, NW, SE, SW
+        const int ddf[4] = {1, -1, 1, -1}, ddr[4] = {1, 1, -1, -1};
+        for (int k = 0; k < 4; ++k)
+        {
+            DiagPath[s][k][0] = DiagPath[s][k][1] = SQ_NONE;
+            int cf = f, cr = r, n = 0;
+            while (n < 2 && diag_step_ok(cf, cr, ddf[k], ddr[k]))
+            {
+                cf += ddf[k];
+                cr += ddr[k];
+                DiagPath[s][k][n++] = sq(cf, cr);
+            }
+        }
+
+        // King / advisor steps
+        Bitboard step = 0;
+        if (AnyPalaceBB & s)
+        {
+            for (int d = 0; d < 4; ++d)
+            {
+                int nf = f + df[d], nr = r + dr[d];
+                if (on_board(nf, nr) && (AnyPalaceBB & sq(nf, nr))
+                    && (rank_of(sq(nf, nr)) <= RANK_3) == (r <= RANK_3))
+                    step |= sq(nf, nr);
+            }
+            for (int k = 0; k < 4; ++k)
+                if (DiagPath[s][k][0] != SQ_NONE)
+                    step |= DiagPath[s][k][0];
+        }
+        PalaceStepBB[s] = step;
+
+        // Rook pseudo attacks
+        Bitboard rp = RayBB[0][s] | RayBB[1][s] | RayBB[2][s] | RayBB[3][s];
+        for (int k = 0; k < 4; ++k)
+            for (int i = 0; i < 2; ++i)
+                if (DiagPath[s][k][i] != SQ_NONE)
+                    rp |= DiagPath[s][k][i];
+        RookPseudoBB[s] = rp;
+
+        // Soldiers
+        for (Color c : {WHITE, BLACK})
+        {
+            Bitboard b  = 0;
+            int      fw = c == WHITE ? 1 : -1;
+            if (on_board(f, r + fw))
+                b |= sq(f, r + fw);
+            if (on_board(f - 1, r))
+                b |= sq(f - 1, r);
+            if (on_board(f + 1, r))
+                b |= sq(f + 1, r);
+            if (PalaceBB[~c] & s)
+                for (int k = 0; k < 4; ++k)
+                {
+                    bool forward = c == WHITE ? ddr[k] > 0 : ddr[k] < 0;
+                    if (forward && DiagPath[s][k][0] != SQ_NONE)
+                        b |= DiagPath[s][k][0];
+                }
+            PawnAttackBB[c][s] = b;
+        }
+
+        // Horse: leg square is the orthogonal neighbour in the direction of the longer step
+        {
+            const int lf[4] = {0, 1, 0, -1}, lr[4] = {1, 0, -1, 0};
+            for (int k = 0; k < 4; ++k)
+            {
+                HorseDestBB[s][k] = 0;
+                HorseLegSq[s][k]  = SQ_NONE;
+                int legf = f + lf[k], legr = r + lr[k];
+                if (!on_board(legf, legr))
+                {
+                    HorseLegSq[s][k] = s;  // never empty: no destinations anyway
+                    continue;
+                }
+                HorseLegSq[s][k] = sq(legf, legr);
+                // destinations: leg + (forward step) + (+-1 sideways)
+                for (int side : {-1, 1})
+                {
+                    int tf = legf + lf[k] + (lf[k] == 0 ? side : 0);
+                    int tr = legr + lr[k] + (lr[k] == 0 ? side : 0);
+                    if (on_board(tf, tr))
+                    {
+                        HorseDestBB[s][k] |= sq(tf, tr);
+                        LeapLeg1[0][s][sq(tf, tr)] = sq(legf, legr);
+                        LeapLeg2[0][s][sq(tf, tr)] = sq(legf, legr);
+                        LeaperFromBB[0][sq(tf, tr)] |= s;
+                    }
+                }
+            }
+        }
+
+        // Elephant: one orthogonal step, then two diagonal steps in the same
+        // general direction. Both the orthogonal neighbour and the first diagonal
+        // square must be empty.
+        {
+            int n = 0;
+            for (int o = 0; o < 4; ++o)
+            {
+                const int of[4] = {0, 1, 0, -1}, orr[4] = {1, 0, -1, 0};
+                for (int side : {-1, 1})
+                {
+                    int sf = of[o] == 0 ? side : of[o];   // diagonal step file component
+                    int sr = orr[o] == 0 ? side : orr[o];  // diagonal step rank component
+                    int l1f = f + of[o], l1r = r + orr[o];
+                    int l2f = l1f + sf, l2r = l1r + sr;
+                    int tf = l2f + sf, tr = l2r + sr;
+                    if (!on_board(l1f, l1r) || !on_board(l2f, l2r) || !on_board(tf, tr))
+                        continue;
+                    ElephantMoves[s][n++] = {sq(tf, tr), square_bb(sq(l1f, l1r)) | sq(l2f, l2r)};
+                    LeapLeg1[1][s][sq(tf, tr)] = sq(l1f, l1r);
+                    LeapLeg2[1][s][sq(tf, tr)] = sq(l2f, l2r);
+                    LeaperFromBB[1][sq(tf, tr)] |= s;
+                }
+            }
+            ElephantMoveCount[s] = n;
         }
     }
-    return mask;
+
+    for (Color c : {WHITE, BLACK})
+        for (Square s = SQ_A1; s <= SQ_I10; ++s)
+        {
+            PawnAttackersBB[c][s] = 0;
+            for (Square from = SQ_A1; from <= SQ_I10; ++from)
+                if (PawnAttackBB[c][from] & s)
+                    PawnAttackersBB[c][s] |= from;
+        }
 }
-
-// Sliding attacks within a rank, indexed by the slider's file and the
-// 6 inner bits of the rank occupancy (edge squares never affect the
-// attack set), yielding the 8-bit attack set on that rank
-alignas(64) constexpr auto RankAttacks = []() {
-    std::array<std::array<u8, 64>, FILE_NB> table{};
-    for (int file = 0; file < 8; ++file)
-        for (int occ6 = 0; occ6 < 64; ++occ6)
-            table[file][occ6] = u8(sliding_attack(ROOK, Square(file), occ6 << 1));
-    return table;
-}();
-
-static constexpr auto make_dual_magics() {
-    std::array<DualMagic, SQUARE_NB> magics{};
-    for (Square s = SQ_A1; s <= SQ_H8; ++s)
-    {
-        DualMagic& m        = magics[s];
-        m.maskFile          = line_mask(s, NORTH, SOUTH);
-        m.maskDiag          = line_mask(s, NORTH_EAST, SOUTH_WEST);
-        m.maskNone          = 0;
-        m.maskAntidiag      = line_mask(s, NORTH_WEST, SOUTH_EAST);
-        m.r                 = square_bb(s) * 2;
-        m.rr                = square_bb(Square(63 - int(s))) * 2;
-        m.rankAttacksLookup = RankAttacks[int(file_of(s))].data();
-        m.shift             = 8 * int(rank_of(s));
-    }
-    return magics;
-}
-
-alignas(64) extern constexpr std::array<DualMagic, SQUARE_NB> DualMagics = make_dual_magics();
-
-alignas(64) extern constexpr SquarePairBB LineBB = []() {
-    SquarePairBB t{};
-    for (Square s1 = SQ_A1; s1 <= SQ_H8; ++s1)
-        for (PieceType pt : {BISHOP, ROOK})
-            for (Square s2 = SQ_A1; s2 <= SQ_H8; ++s2)
-                if (PseudoAttacks[pt][s1] & s2)
-                    t[s1][s2] = (PseudoAttacks[pt][s1] & PseudoAttacks[pt][s2]) | s1 | s2;
-    return t;
-}();
-
-alignas(64) extern constexpr SquarePairBB BetweenBB = []() {
-    SquarePairBB t{};
-    for (Square s1 = SQ_A1; s1 <= SQ_H8; ++s1)
-        for (Square s2 = SQ_A1; s2 <= SQ_H8; ++s2)
-            t[s1][s2] =
-              (LineBB[s1][s2] & ((~Bitboard(0) << s1) ^ (~Bitboard(0) << s2)) & ~square_bb(s1))
-              | s2;
-    return t;
-}();
-
-alignas(64) extern constexpr SquarePairBB inverse_RayPassBB = []() {
-    SquarePairBB t{};
-    for (Square s1 = SQ_A1; s1 <= SQ_H8; ++s1)
-        for (Square s2 = SQ_A1; s2 <= SQ_H8; ++s2)
-            t[s2][s1] = LineBB[s1][s2] & (s2 > s1 ? ~Bitboard(0) << (s1 + 1) : square_bb(s1) - 1);
-    return t;
-}();
-
-alignas(64) extern constexpr SquareBB DiagBB = []() {
-    SquareBB t{};
-    for (Square s = SQ_A1; s <= SQ_H8; ++s)
-        t[s] = line_mask(s, NORTH_EAST, SOUTH_WEST) | s;
-    return t;
-}();
-
-alignas(64) extern constexpr SquareBB AntiDiagBB = []() {
-    SquareBB t{};
-    for (Square s = SQ_A1; s <= SQ_H8; ++s)
-        t[s] = line_mask(s, NORTH_WEST, SOUTH_EAST) | s;
-    return t;
-}();
 
 }  // namespace Stockfish::Attacks

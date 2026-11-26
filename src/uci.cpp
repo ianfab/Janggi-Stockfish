@@ -85,7 +85,6 @@ void UCIEngine::init_search_update_listeners() {
       [this](const auto& i) { on_update_full(i, engine.get_options()["UCI_ShowWDL"]); });
     engine.set_on_start([]() {});
     engine.set_on_bestmove([](const auto& bm, const auto& p) { on_bestmove(bm, p); });
-    engine.set_on_verify_network([](const auto& s) { print_info_string(s); });
 }
 
 void UCIEngine::loop() {
@@ -142,11 +141,6 @@ void UCIEngine::loop() {
             sync_cout << "readyok" << sync_endl;
 
         // Add custom non-UCI commands, mainly for debugging purposes.
-        else if (token == "flip")
-        {
-            if (auto err = engine.flip())
-                terminate_on_critical_error(err->what());
-        }
         else if (token == "bench")
             bench(is);
         else if (token == BenchmarkCommand)
@@ -157,21 +151,11 @@ void UCIEngine::loop() {
             engine.trace_eval();
         else if (token == "compiler")
             sync_cout << compiler_info() << sync_endl;
-        else if (token == "export_net")
-        {
-            std::optional<std::filesystem::path> file;
-            std::string                          filename;
-
-            if (is >> filename)
-                file = path_from_utf8(filename);
-
-            apply_idle([&] { engine.save_network(file); });
-        }
         else if (token == "--help" || token == "help" || token == "--license" || token == "license")
             sync_cout
-              << "\nStockfish is a powerful chess engine for playing and analyzing."
+              << "\nJanggi-Stockfish is a Janggi (Korean chess) engine derived from Stockfish."
                  "\nIt is released as free software licensed under the GNU GPLv3 License."
-                 "\nStockfish is normally used with a graphical user interface (GUI) and implements"
+                 "\nIt is normally used with a graphical user interface (GUI) and implements"
                  "\nthe Universal Chess Interface (UCI) protocol to communicate with a GUI, an API, etc."
                  "\nFor any further information, visit https://github.com/official-stockfish/Stockfish#readme"
                  "\nor read the corresponding README.md and Copying.txt files distributed along with this program.\n"
@@ -325,7 +309,6 @@ void UCIEngine::benchmark(std::istream& args) {
     engine.set_on_iter([](const auto&) {});
     engine.set_on_update_no_moves([](const auto&) {});
     engine.set_on_bestmove([](const auto&, const auto&) {});
-    engine.set_on_verify_network([](const auto&) {});
 
     Benchmark::BenchmarkSetup setup = Benchmark::setup_benchmark(args);
 
@@ -337,8 +320,6 @@ void UCIEngine::benchmark(std::istream& args) {
     auto ss = std::istringstream("name Threads value " + std::to_string(setup.threads));
     setoption(ss);
     ss = std::istringstream("name Hash value " + std::to_string(setup.ttSize));
-    setoption(ss);
-    ss = std::istringstream("name UCI_Chess960 value false");
     setoption(ss);
 
     // Warmup
@@ -487,7 +468,7 @@ void UCIEngine::setoption(std::istringstream& is) {
 }
 
 u64 UCIEngine::perft(const Search::LimitsType& limits) {
-    auto result = engine.perft(engine.fen(), limits.perft, engine.get_options()["UCI_Chess960"]);
+    auto result = engine.perft(engine.fen(), limits.perft);
     if (auto err = std::get_if<PositionSetError>(&result))
         terminate_on_critical_error(err->what());
 
@@ -529,22 +510,11 @@ struct WinRateParams {
     double b;
 };
 
-WinRateParams win_rate_params(const Position& pos) {
+WinRateParams win_rate_params(const Position&) {
 
-    int material = pos.count<PAWN>() + 3 * pos.count<KNIGHT>() + 3 * pos.count<BISHOP>()
-                 + 5 * pos.count<ROOK>() + 9 * pos.count<QUEEN>();
-
-    // The fitted model only uses data for material counts in [17, 78], and is anchored at count 58.
-    double m = std::clamp(material, 17, 78) / 58.0;
-
-    // Return a = p_a(material) and b = p_b(material), see github.com/official-stockfish/WDL_model
-    constexpr double as[] = {-142.72052667, 372.35176398, -340.71073572, 415.23490212};
-    constexpr double bs[] = {5.93832785, 15.61267078, -30.57816876, 69.63866711};
-
-    double a = (((as[0] * m + as[1]) * m + as[2]) * m) + as[3];
-    double b = (((bs[0] * m + bs[1]) * m + bs[2]) * m) + bs[3];
-
-    return {a, b};
+    // Placeholder model until the evaluation is calibrated on game results:
+    // a soldier is worth 100 internal "centipawns" and the logistic is fairly flat.
+    return {double(PawnValue), 0.75 * PawnValue};
 }
 
 // The win rate model is 1 / (1 + exp((a - eval) / b)), where a = p_a(material) and b = p_b(material).
@@ -559,14 +529,10 @@ int win_rate_model(Value v, const Position& pos) {
 }
 
 std::string UCIEngine::format_score(const Score& s) {
-    constexpr int TB_CP = 20000;
-    const auto    format =
+    const auto format =
       overload{[](Score::Mate mate) -> std::string {
                    auto m = (mate.plies > 0 ? (mate.plies + 1) : mate.plies) / 2;
                    return std::string("mate ") + std::to_string(m);
-               },
-               [](Score::Tablebase tb) -> std::string {
-                   return std::string("cp ") + std::to_string((tb.win ? TB_CP : -TB_CP) - tb.plies);
                },
                [](Score::InternalUnits units) -> std::string {
                    return std::string("cp ") + std::to_string(units.value);
@@ -600,28 +566,18 @@ std::string UCIEngine::wdl(Value v, const Position& pos) {
 }
 
 std::string UCIEngine::square(Square s) {
-    return std::string{char('a' + file_of(s)), char('1' + rank_of(s))};
+    return std::string{char('a' + file_of(s))} + std::to_string(1 + rank_of(s));
 }
 
-std::string UCIEngine::move(Move m, bool chess960) {
+std::string UCIEngine::move(Move m) {
     if (m == Move::none())
         return "(none)";
 
     if (m == Move::null())
         return "0000";
 
-    Square from = m.from_sq();
-    Square to   = m.to_sq();
-
-    if (m.type_of() == CASTLING && !chess960)
-        to = make_square(to > from ? FILE_G : FILE_C, rank_of(from));
-
-    std::string move = square(from) + square(to);
-
-    if (m.type_of() == PROMOTION)
-        move += " pnbrqk"[m.promotion_type()];
-
-    return move;
+    // A pass is written as a king move to its own square, e.g. "e2e2"
+    return square(m.from_sq()) + square(m.to_sq());
 }
 
 
@@ -636,7 +592,7 @@ Move UCIEngine::to_move(const Position& pos, std::string str) {
     str = to_lower(str);
 
     for (const auto& m : MoveList<ALL>(pos))
-        if (str == move(m, pos.is_chess960()))
+        if (str == move(m))
             return m;
 
     return Move::none();

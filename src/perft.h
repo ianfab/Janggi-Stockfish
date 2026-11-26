@@ -51,16 +51,16 @@ u64 perft(Position& pos, Depth depth) {
             pos.undo_move(m);
         }
         if (Root)
-            sync_cout << UCIEngine::move(m, pos.is_chess960()) << ": " << cnt << sync_endl;
+            sync_cout << UCIEngine::move(m) << ": " << cnt << sync_endl;
     }
     return nodes;
 }
 
 inline std::variant<u64, PositionSetError>
-perft(const std::string& fen, Depth depth, bool isChess960) {
+perft(const std::string& fen, Depth depth) {
     std::unique_ptr<Position> p = std::make_unique<Position>();
 
-    if (auto err = p->set(fen, isChess960))
+    if (auto err = p->set(fen))
         return {*err};
 
     return perft<true>(*p, depth);

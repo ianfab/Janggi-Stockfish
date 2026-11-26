@@ -194,12 +194,13 @@ ExtMove* MovePicker::generate_and_score() {
     [[maybe_unused]] Bitboard threatByLesser[KING + 1];
     if constexpr (Type == QUIETS)
     {
-        threatByLesser[PAWN]   = 0;
-        threatByLesser[KNIGHT] = threatByLesser[BISHOP] = pos.threats_by(PAWN);
-        threatByLesser[ROOK] =
-          pos.threats_by(KNIGHT) | pos.threats_by(BISHOP) | threatByLesser[KNIGHT];
-        threatByLesser[QUEEN] = pos.threats_by(ROOK) | threatByLesser[ROOK];
-        threatByLesser[KING]  = 0;
+        threatByLesser[PAWN]    = 0;
+        threatByLesser[ADVISOR] = threatByLesser[BISHOP] = pos.threats_by(PAWN);
+        threatByLesser[KNIGHT]                           = threatByLesser[CANNON] =
+          pos.threats_by(ADVISOR) | pos.threats_by(BISHOP) | threatByLesser[ADVISOR];
+        threatByLesser[ROOK] = pos.threats_by(KNIGHT) | pos.threats_by(CANNON)
+                             | threatByLesser[KNIGHT];
+        threatByLesser[KING] = 0;
     }
 
     MoveList<Type> ml(pos);  // move generation
@@ -252,7 +253,7 @@ ExtMove* MovePicker::generate_and_score() {
                 value += 8 * (*lph)[m.raw()] / (1 + ply);
 
             // bonus for checks
-            if ((pos.check_squares(pt) & to) && pos.see_ge(m, -75))
+            if (pos.gives_check(m) && pos.see_ge(m, -75))
                 value += 16384;
 
             m.value = value;

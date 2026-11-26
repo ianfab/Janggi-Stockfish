@@ -36,7 +36,6 @@
 #include "movegen.h"
 #include "position.h"
 #include "search.h"
-#include "syzygy/tbprobe.h"
 #include "timeman.h"
 #include "types.h"
 #include "uci.h"
@@ -120,8 +119,6 @@ void Thread::run_custom_job(std::function<void()> f) {
     cv.notify_one();
 }
 
-void Thread::ensure_network_replicated() { worker->ensure_network_replicated(); }
-
 // Thread gets parked here, blocked on the condition variable
 // when the thread has no work to do.
 
@@ -149,7 +146,6 @@ void Thread::idle_loop() {
 Search::SearchManager* ThreadPool::main_manager() { return main_thread()->worker->main_manager(); }
 
 u64 ThreadPool::nodes_searched() const { return accumulate(&Search::Worker::nodes); }
-u64 ThreadPool::tb_hits() const { return accumulate(&Search::Worker::tbHits); }
 
 static usize next_power_of_two(u64 count) { return count > 1 ? (2ULL << msb(count - 1)) : 1; }
 
@@ -289,9 +285,7 @@ usize ThreadPool::num_threads() const { return threads.size(); }
 
 // Wakes up main thread waiting in idle_loop() and returns immediately.
 // Main thread will wake up other threads and start the search.
-void ThreadPool::start_thinking(const OptionsMap&  options,
-                                Position&          pos,
-                                Search::LimitsType limits) {
+void ThreadPool::start_thinking(Position& pos, Search::LimitsType limits) {
 
     main_thread()->wait_for_search_finished();
 
@@ -314,19 +308,16 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
         for (const auto& m : MoveList<ALL>(pos))
             rootMoves.emplace_back(m);
 
-    Tablebases::Config tbConfig = Tablebases::rank_root_moves(options, pos, rootMoves);
-
     for (auto&& th : threads)
     {
         th->run_custom_job([&]() {
             th->worker->limits = limits;
-            th->worker->nodes = th->worker->tbHits = th->worker->bestMoveChanges = 0;
-            th->worker->nmpMinPly                                                = 0;
-            th->worker->rootDepth                                                = 0;
-            th->worker->rootMoves                                                = rootMoves;
-            th->worker->rootPos.set(pos.fen(), pos.is_chess960());
+            th->worker->nodes = th->worker->bestMoveChanges = 0;
+            th->worker->nmpMinPly                           = 0;
+            th->worker->rootDepth                           = 0;
+            th->worker->rootMoves                           = rootMoves;
+            th->worker->rootPos.set(pos.fen());
             th->worker->rootPos.copy_state_infos(pos);
-            th->worker->tbConfig = tbConfig;
         });
     }
 
@@ -436,11 +427,6 @@ usize ThreadPool::numa_nodes() const {
     for (NumaIndex n : boundThreadToNumaNode)
         seen.insert(n);
     return std::max(seen.size(), usize(1));
-}
-
-void ThreadPool::ensure_network_replicated() {
-    for (auto&& th : threads)
-        th->ensure_network_replicated();
 }
 
 }  // namespace Stockfish

@@ -20,101 +20,81 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cmath>
-#include <cstdlib>
 #include <iomanip>
-#include <iostream>
-#include <memory>
 #include <sstream>
 
-#include "misc.h"
-#include "nnue/network.h"
-#include "nnue/nnue_misc.h"
 #include "position.h"
 #include "types.h"
-#include "uci.h"
-#include "nnue/nnue_accumulator.h"
 
-namespace Stockfish {
+namespace Stockfish::Eval {
 
-static int simple_eval(const Position& pos) {
-    const Color c = pos.side_to_move();
-    return PawnValue * (pos.count<PAWN>(c) - pos.count<PAWN>(~c)) + pos.non_pawn_material(c)
-         - pos.non_pawn_material(~c);
+Value PSQ[PIECE_NB][SQUARE_NB];
+
+namespace {
+
+// Position bonuses are written for white, from rank 1 (bottom) to rank 10 and
+// from file a to file i; mirrored for black.
+constexpr Value PawnBonus[RANK_NB] = {0, 0, 0, 0, 10, 40, 60, 80, 120, 40};
+constexpr Value RookBonusRank[RANK_NB] = {0, 5, 5, 8, 10, 10, 12, 15, 20, 20};
+constexpr Value FileCenter[FILE_NB]    = {0, 4, 8, 12, 16, 12, 8, 4, 0};
+
+Value bonus(PieceType pt, Square s) {
+    const int f = file_of(s), r = rank_of(s);
+    const int centrality = FileCenter[f];
+    switch (pt)
+    {
+    case PAWN : {
+        Value b = PawnBonus[r];
+        if (f >= FILE_D && f <= FILE_F)
+            b += 10;
+        if ((PalaceBB[BLACK] & s))
+            b += 30;
+        return b + (f == FILE_E ? 5 : 0);
+    }
+    case KNIGHT :
+        return centrality * 2 + std::min(r, 9 - r) * 6;
+    case BISHOP :
+        return centrality / 2 + (r == RANK_1 || r == RANK_10 ? 0 : 4);
+    case CANNON :
+        return centrality + RookBonusRank[r] / 2;
+    case ROOK :
+        return RookBonusRank[r] + centrality / 2;
+    default :
+        return 0;
+    }
 }
 
-Value scale_evaluation(Value nnue, const Position& pos);
+}  // namespace
 
-Value Eval::evaluate(const Eval::NNUE::Network&     network,
-                     const Position&                pos,
-                     Eval::NNUE::AccumulatorStack&  accumulators,
-                     Eval::NNUE::AccumulatorCaches& caches) {
-
-    assert(!pos.checkers());
-    Value nnue = network.evaluate(pos, accumulators, caches);
-    return scale_evaluation(nnue, pos);
+void init() {
+    for (Piece pc : {W_ROOK, W_ADVISOR, W_CANNON, W_PAWN, W_KNIGHT, W_BISHOP, W_KING})
+        for (Square s = SQ_A1; s <= SQ_I10; ++s)
+        {
+            Value v = PieceValue[pc] + bonus(type_of(pc), s);
+            PSQ[pc][s] = v;
+            // black sees the board upside down
+            PSQ[~pc][flip_rank(s)] = v;
+        }
 }
 
-// Applies material and rule50 scaling to the raw NNUE eval
-Value scale_evaluation(Value nnue, const Position& pos) {
-    Value se = simple_eval(pos);
+Value evaluate(const Position& pos) {
 
-    // Normalize the raw evaluations to [-1024, 1024] to measure their correlation.
-    int se_norm   = (se * 1024) / (std::abs(se) + 1024);
-    int nnue_norm = (nnue * 1024) / (std::abs(nnue) + 1024);
-    // When NNUE and material agree (positive correlation), the position is straightforward;
-    // otherwise (negative correlation) it involves complex compensation. In a representative
-    // sample, correl averages -1 or so, i.e. it is well-centered in [-2048, 2048].
-    int correl = (se_norm * nnue_norm) / 512;
+    constexpr Value Tempo = 15;
 
-    // When winning, we boost easy positions, and vice versa
-    int v = nnue + nnue * correl / 65536;
+    Value v = pos.psq_score() + Tempo;
 
-    // Scale the combined evaluation by total material
-    int material = 521 * pos.count<PAWN>() + pos.non_pawn_material();
-    v += i64(material) * v / 90649;
+    // Damp the evaluation when the fifty-move adjudication gets close
+    v -= v * pos.rule50_count() / 400;
 
-    // Damp down the evaluation linearly when shuffling
-    v -= v * pos.rule50_count() / 189;
-
-    // Guarantee that the evaluation does not hit the tablebase range
-    v = std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
-
-    return v;
+    // Guarantee that the evaluation does not hit the mate range
+    return std::clamp(v, VALUE_MATED_IN_MAX_PLY + 1, VALUE_MATE_IN_MAX_PLY - 1);
 }
 
-// Like evaluate(), but instead of returning a value, it returns
-// a string (suitable for outputting to stdout) that contains the detailed
-// descriptions and values of each evaluation term. Useful for debugging.
-// Trace scores are from white's point of view
-std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
-
-    if (pos.checkers())
-        return "Final evaluation: none (in check)";
-
-    auto accumulators = std::make_unique<Eval::NNUE::AccumulatorStack>();
-    auto caches       = std::make_unique<Eval::NNUE::AccumulatorCaches>(network);
-
-    std::stringstream ss;
-    ss << std::showpoint << std::noshowpos << std::fixed << std::setprecision(2);
-    ss << '\n' << NNUE::trace(pos, network, *caches) << '\n';
-
-    ss << std::showpoint << std::showpos << std::fixed << std::setprecision(2) << std::setw(15);
-
-    Value nnue = network.evaluate(pos, *accumulators, *caches);
-    Value s_v  = scale_evaluation(nnue, pos);  // requires stm perspective
-
-    ss << "NNUE evaluation          " << nnue << " (side to move, internal units)\n";
-
-    nnue = pos.side_to_move() == WHITE ? nnue : -nnue;
-    s_v  = pos.side_to_move() == WHITE ? s_v : -s_v;
-
-    ss << "NNUE evaluation        " << 0.01 * UCIEngine::to_cp(nnue, pos) << " (white side)\n";
-    ss << "Final evaluation      ";
-    ss << 0.01 * UCIEngine::to_cp(s_v, pos) << " (white side)";
-    ss << " [with scaled NNUE, ...]\n";
-
+std::string trace(const Position& pos) {
+    std::ostringstream ss;
+    ss << "Hand-crafted evaluation (material + piece-square), side to move: " << evaluate(pos)
+       << " (internal units)\n";
     return ss.str();
 }
 
-}  // namespace Stockfish
+}  // namespace Stockfish::Eval

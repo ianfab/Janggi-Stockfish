@@ -85,7 +85,6 @@ class Thread {
     void clear_worker();
     void run_custom_job(std::function<void()> f);
 
-    void ensure_network_replicated();
 
     // Thread has been slightly altered to allow running custom jobs, so
     // this name is no longer correct. However, this class (and ThreadPool)
@@ -131,7 +130,7 @@ class ThreadPool {
     ThreadPool& operator=(const ThreadPool&) = delete;
     ThreadPool& operator=(ThreadPool&&)      = delete;
 
-    void  start_thinking(const OptionsMap&, Position&, Search::LimitsType);
+    void  start_thinking(Position&, Search::LimitsType);
     void  run_on_thread(usize threadId, std::function<void()> f);
     void  wait_on_thread(usize threadId);
     usize num_threads() const;
@@ -143,7 +142,6 @@ class ThreadPool {
     Search::SearchManager* main_manager();
     Thread*                main_thread() const { return threads.front().get(); }
     u64                    nodes_searched() const;
-    u64                    tb_hits() const;
     Thread*                get_best_thread() const;
     void                   start_searching();
     void                   wait_for_search_finished() const;
@@ -152,7 +150,6 @@ class ThreadPool {
     std::vector<usize> get_bound_thread_count_by_numa_node() const;
     usize              numa_nodes() const;
 
-    void ensure_network_replicated();
 
     std::atomic_bool stop, increaseDepth;
 

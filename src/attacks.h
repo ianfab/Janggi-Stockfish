@@ -20,267 +20,187 @@
 #define ATTACKS_H_INCLUDED
 
 #include <cassert>
-#include <array>
-#include <initializer_list>
-#include <utility>
 
+#include "bitboard.h"
 #include "misc.h"
 #include "types.h"
-#include "bitboard.h"
 
-#if defined(USE_AVX2)
-    #include <immintrin.h>
-#elif defined(__wasm_simd128__)
-    #include <wasm_simd128.h>
-#endif
-#ifdef _MSC_VER
-    #include <cstdlib>  // _byteswap_uint64()
-#endif
+// Attack generation for Janggi.
+//
+// Rook, cannon: straight rays (found with first-blocker lookups on 128-bit
+//   bitboards) plus the diagonals of the two palaces.
+// Horse (KNIGHT) and Elephant (BISHOP): blockable leapers, handled with leg tables.
+// King, Advisor (both move one step along the palace lines).
+// Soldier (PAWN): forward and sideways, plus forward diagonals inside the enemy palace.
+//
+// All tables are filled once by Attacks::init(), which must be called at startup.
 
 namespace Stockfish::Attacks {
 
-inline Bitboard byteswap_bb(Bitboard b) {
-#if defined(_MSC_VER) && !defined(__clang__)
-    return _byteswap_uint64(b);
-#else
-    return __builtin_bswap64(b);
-#endif
-}
+void init();
 
-// Sliding attacks by hyperbola quintessence,
-// see https://www.chessprogramming.org/Hyperbola_Quintessence
-struct alignas(32) DualMagic {
-    // file, diagonal, antidiagonal, unused
-    Bitboard maskFile, maskDiag, maskAntidiag, maskNone;
-    // Precomputed 2 * square_bb(sq), 2 * reverse(square_bb(sq))
-    Bitboard r, rr;
+// Ray tables: 0 = north, 1 = east, 2 = south, 3 = west (origin excluded)
+extern Bitboard RayBB[4][SQUARE_NB];
 
-    const u8* RESTRICT rankAttacksLookup;
-    // 8 * rank_of(sq)
-    int shift;
+// Squares along the palace diagonals starting from s, one list per diagonal
+// direction (NE, NW, SE, SW), terminated by SQ_NONE (at most two squares each)
+extern Square DiagPath[SQUARE_NB][4][2];
 
-    // We always compute [bishop, rook] attacks at once, then rely on
-    // compiler's DCE and CSE to eliminate unneeded re-computations or extractions.
-    //
-    // When using hyperbola quintessence, file, diagonal and antidiagonal attacks
-    // can use a byte reversal rather than a full bit reversal (because all squares
-    // reside in different bytes). Rank attacks cannot. Thus, for rank attacks
-    // only, we use a compact lookup table indexed by the 6 inner bits of the rank's
-    // occupancy (the edge squares never affect the attack set).
-    std::pair<Bitboard, Bitboard> both_attacks_bb(Bitboard occupied) const {
+// One step along the palace lines (orthogonal and diagonal) inside the palace.
+// Used by king and advisor.
+extern Bitboard PalaceStepBB[SQUARE_NB];
 
-        Bitboard rowOccupancy = rankAttacksLookup[(occupied >> (shift + 1)) & 0x3f];
-        Bitboard rankAttacks  = rowOccupancy << shift;
+// Empty-board rook rays (including palace diagonals)
+extern Bitboard RookPseudoBB[SQUARE_NB];
 
-#ifdef USE_AVX2
-        // Byteswap within 128-bit elements
-        const auto bswap = [](__m256i v) {
-            return _mm256_shuffle_epi8(v, _mm256_set_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
-                                                          13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
-                                                          10, 11, 12, 13, 14, 15));
-        };
+extern Bitboard PawnAttackBB[COLOR_NB][SQUARE_NB];
+extern Bitboard PawnAttackersBB[COLOR_NB][SQUARE_NB];
 
-        // Each lane contains a mask and we follow the scalar algorithm below
-        const __m256i mask = _mm256_load_si256(reinterpret_cast<const __m256i*>(this));
-        const __m256i rs   = _mm256_set1_epi64x(r);
-        const __m256i rrs  = _mm256_set1_epi64x(rr);
+// Horse: destinations grouped by the leg square that blocks them
+extern Bitboard HorseDestBB[SQUARE_NB][4];
+extern Square   HorseLegSq[SQUARE_NB][4];  // SQ_NONE if the leg is off board
 
-        __m256i o      = _mm256_and_si256(mask, _mm256_set1_epi64x(occupied));
-        __m256i fwd    = _mm256_sub_epi64(o, rs);
-        __m256i rev    = bswap(_mm256_sub_epi64(bswap(o), rrs));
-        __m256i result = _mm256_and_si256(_mm256_xor_si256(fwd, rev), mask);
+// Elephant: up to 8 destinations, each blocked by two squares
+struct ElephantMove {
+    Square   to;
+    Bitboard legs;
+};
+extern ElephantMove ElephantMoves[SQUARE_NB][8];
+extern int          ElephantMoveCount[SQUARE_NB];
 
-        // Lane 0: rook attacks (file only); lanes 1 and 2: bishop attacks
-        const __m256i rookBishop =
-          _mm256_or_si256(result, _mm256_permute4x64_epi64(result, _MM_SHUFFLE(3, 1, 2, 0)));
+// For the pair (from, to) of a horse (index 0) or elephant (index 1) move,
+// the squares that must be empty. Only meaningful if to is in LeaperToBB[idx][from]
+extern Square LeapLeg1[2][SQUARE_NB][SQUARE_NB];
+extern Square LeapLeg2[2][SQUARE_NB][SQUARE_NB];
+// squares from which a horse/elephant could reach s on an empty board
+extern Bitboard LeaperFromBB[2][SQUARE_NB];
 
-        // [bishop, rook]
-        return {_mm_extract_epi64(_mm256_castsi256_si128(rookBishop), 1),
-                _mm_cvtsi128_si64(_mm256_castsi256_si128(result)) + rankAttacks};
-#elif defined(__wasm_simd128__)
-        // Byteswap within each 64-bit lane
-        const auto bswap = [](v128_t v) {
-            return wasm_i8x16_shuffle(v, v, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8);
-        };
-
-        const v128_t occ = wasm_i64x2_splat(i64(occupied));
-        const v128_t rs  = wasm_i64x2_splat(i64(r));
-        const v128_t rrs = wasm_i64x2_splat(i64(rr));
-
-        // Two lanes of the scalar algorithm below
-        const auto hyperbola2 = [&](v128_t mask) {
-            const v128_t o   = wasm_v128_and(mask, occ);
-            const v128_t fwd = wasm_i64x2_sub(o, rs);
-            const v128_t rev = bswap(wasm_i64x2_sub(bswap(o), rrs));
-            return wasm_v128_and(wasm_v128_xor(fwd, rev), mask);
-        };
-
-        // Bishop: [diagonal, antidiagonal]; rook: [file, none]. A query for one
-        // piece type then computes only one vector.
-        const v128_t diags = hyperbola2(wasm_v128_load(&maskDiag));
-        const v128_t file  = hyperbola2(wasm_v128_load64_zero(&maskFile));
-
-        // [bishop, rook]
-        return {Bitboard(wasm_i64x2_extract_lane(diags, 0) | wasm_i64x2_extract_lane(diags, 1)),
-                Bitboard(wasm_i64x2_extract_lane(file, 0)) + rankAttacks};
-#else
-        const auto hyperbola = [&](Bitboard mask) {
-            Bitboard o = occupied & mask;
-            return ((o - r) ^ byteswap_bb(byteswap_bb(o) - rr)) & mask;
-        };
-
-        // [bishop, rook]
-        return {hyperbola(maskDiag) | hyperbola(maskAntidiag), hyperbola(maskFile) + rankAttacks};
-#endif
-    }
+enum Dir {
+    DIR_N,
+    DIR_E,
+    DIR_S,
+    DIR_W
 };
 
-extern const std::array<DualMagic, SQUARE_NB> DualMagics;
-inline const DualMagic&                       dual_magic(Square s) { return DualMagics[s]; }
-
-using SquareBB     = std::array<Bitboard, SQUARE_NB>;
-using SquarePairBB = std::array<SquareBB, SQUARE_NB>;
-
-extern const SquarePairBB LineBB;
-extern const SquarePairBB BetweenBB;
-extern const SquarePairBB inverse_RayPassBB;
-extern const SquareBB     DiagBB;
-extern const SquareBB     AntiDiagBB;
-
-// horizontal/vertical/diagonal line passing through s1 and s2
-inline Bitboard line_bb(Square s1, Square s2) {
-    assert(is_ok(s1) && is_ok(s2));
-    return LineBB[s1][s2];
+template<int D>
+inline Square first_blocker(Bitboard b) {
+    return D < 2 ? lsb(b) : msb(b);
 }
 
-// horizontal/vertical/diagonal line segment from s1 to s2,
-// excluding s1 but including s2
-inline Bitboard between_bb(Square s1, Square s2) {
-    assert(is_ok(s1) && is_ok(s2));
-    return BetweenBB[s1][s2];
+template<int D>
+inline Bitboard ray_attack(Square s, Bitboard occupied) {
+    Bitboard r = RayBB[D][s];
+    Bitboard b = r & occupied;
+    if (!b)
+        return r;
+    return r ^ RayBB[D][first_blocker<D>(b)];
 }
 
-// ray going from s1 to s2 and past, excluding s1
-inline Bitboard ray_pass_bb(Square s1, Square s2) {
-    assert(is_ok(s1) && is_ok(s2));
-    return inverse_RayPassBB[s2][s1];
+// Rook attacks along ranks and files only
+inline Bitboard rook_orth_attacks_bb(Square s, Bitboard occupied) {
+    return ray_attack<DIR_N>(s, occupied) | ray_attack<DIR_E>(s, occupied)
+         | ray_attack<DIR_S>(s, occupied) | ray_attack<DIR_W>(s, occupied);
 }
 
-inline Bitboard diag_bb(Square s) {
-    assert(is_ok(s));
-    return DiagBB[s];
-}
-
-inline Bitboard antidiag_bb(Square s) {
-    assert(is_ok(s));
-    return AntiDiagBB[s];
-}
-
-// Returns the bitboard of target square for the given step
-// from the given square. If the step is off the board, returns empty bitboard.
-constexpr Bitboard safe_destination(Square s, int step) {
-    constexpr auto abs = [](int v) { return v < 0 ? -v : v; };
-    Square         to  = Square(s + step);
-    return is_ok(to) && abs(file_of(s) - file_of(to)) <= 2 ? square_bb(to) : Bitboard(0);
-}
-
-constexpr Bitboard sliding_attack(PieceType pt, Square sq, Bitboard occupied) {
-    Bitboard            attacks             = 0;
-    constexpr Direction RookDirections[4]   = {NORTH, SOUTH, EAST, WEST};
-    constexpr Direction BishopDirections[4] = {NORTH_EAST, SOUTH_EAST, SOUTH_WEST, NORTH_WEST};
-
-    for (Direction d : (pt == ROOK ? RookDirections : BishopDirections))
-        for (Square s = sq; Bitboard dest = safe_destination(s, d); s += d)
+inline Bitboard rook_diag_attacks_bb(Square s, Bitboard occupied) {
+    Bitboard b = 0;
+    for (int k = 0; k < 4; ++k)
+        for (int i = 0; i < 2; ++i)
         {
-            attacks |= dest;
-            if (occupied & dest)
+            Square t = DiagPath[s][k][i];
+            if (t == SQ_NONE)
+                break;
+            b |= t;
+            if (occupied & t)
                 break;
         }
-
-    return attacks;
-}
-
-constexpr Bitboard knight_attack(Square sq) {
-    Bitboard b = {};
-    for (int step : {-17, -15, -10, -6, 6, 10, 15, 17})
-        b |= safe_destination(sq, step);
     return b;
 }
 
-constexpr Bitboard king_attack(Square sq) {
-    Bitboard b = {};
-    for (int step : {-9, -8, -7, -1, 1, 7, 8, 9})
-        b |= safe_destination(sq, step);
+inline Bitboard rook_attacks_bb(Square s, Bitboard occupied) {
+    Bitboard b = rook_orth_attacks_bb(s, occupied);
+    if (DiagNodesBB & s)
+        b |= rook_diag_attacks_bb(s, occupied);
     return b;
 }
 
-constexpr Bitboard pseudo_attacks(PieceType pt, Square sq) {
-    switch (pt)
-    {
-    case PieceType::ROOK :
-    case PieceType::BISHOP :
-        return sliding_attack(pt, sq, 0);
-    case PieceType::QUEEN :
-        return sliding_attack(PieceType::ROOK, sq, 0) | sliding_attack(PieceType::BISHOP, sq, 0);
-    case PieceType::KNIGHT :
-        return knight_attack(sq);
-    case PieceType::KING :
-        return king_attack(sq);
-    default :
-        assert(false);
+template<int D>
+inline Bitboard cannon_ray_attack(Square s, Bitboard occupied, Bitboard cannons) {
+    Bitboard b = RayBB[D][s] & occupied;
+    if (!b)
         return 0;
-    }
+    Square screen = first_blocker<D>(b);
+    if (cannons & screen)  // a cannon can never be jumped
+        return 0;
+    Bitboard r2 = RayBB[D][screen];
+    Bitboard b2 = r2 & occupied;
+    if (!b2)
+        return r2;
+    return r2 ^ RayBB[D][first_blocker<D>(b2)];
 }
 
-inline constexpr auto PseudoAttacks = []() constexpr {
-    std::array<std::array<Bitboard, SQUARE_NB>, PIECE_TYPE_NB> attacks{};
-
-    for (Square s1 = SQ_A1; s1 <= SQ_H8; ++s1)
-    {
-        attacks[WHITE][s1] = pawn_attacks_bb<WHITE>(square_bb(s1));
-        attacks[BLACK][s1] = pawn_attacks_bb<BLACK>(square_bb(s1));
-
-        attacks[KING][s1]   = pseudo_attacks(KING, s1);
-        attacks[KNIGHT][s1] = pseudo_attacks(KNIGHT, s1);
-        attacks[QUEEN][s1] = attacks[BISHOP][s1] = pseudo_attacks(BISHOP, s1);
-        attacks[QUEEN][s1] |= attacks[ROOK][s1]  = pseudo_attacks(ROOK, s1);
-    }
-
-    return attacks;
-}();
-
-// Returns the pseudo attacks of the given piece type
-// assuming an empty board.
-sf_always_inline constexpr Bitboard attacks_bb(PieceType pt, Square s, Color c = COLOR_NB) {
-
-    assert((pt != PAWN || c < COLOR_NB) && is_ok(s));
-    return pt == PAWN ? PseudoAttacks[c][s] : PseudoAttacks[pt][s];
+// Squares a Janggi cannon on s can move to or capture on, ignoring the colour of
+// the occupant: it needs exactly one screen that is not a cannon and it can
+// not land on (capture) a cannon. 'cannons' holds the cannons of both colours.
+inline Bitboard cannon_attacks_bb(Square s, Bitboard occupied, Bitboard cannons) {
+    Bitboard b = cannon_ray_attack<DIR_N>(s, occupied, cannons)
+               | cannon_ray_attack<DIR_E>(s, occupied, cannons)
+               | cannon_ray_attack<DIR_S>(s, occupied, cannons)
+               | cannon_ray_attack<DIR_W>(s, occupied, cannons);
+    if (DiagNodesBB & s)
+        for (int k = 0; k < 4; ++k)
+        {
+            Square screen = DiagPath[s][k][0];
+            Square target = DiagPath[s][k][1];
+            if (target != SQ_NONE && (occupied & screen) && !(cannons & screen))
+                b |= target;
+        }
+    return b & ~cannons;
 }
 
-// Returns the attacks by the given piece
-// assuming the board is occupied according to the passed Bitboard.
-// Sliding piece attacks do not continue past an occupied square.
-sf_always_inline Bitboard attacks_bb(PieceType pt, Square s, Bitboard occupied) {
+inline Bitboard horse_attacks_bb(Square s, Bitboard occupied) {
+    Bitboard b = 0;
+    for (int k = 0; k < 4; ++k)
+        if (!(occupied & HorseLegSq[s][k]))
+            b |= HorseDestBB[s][k];
+    return b;
+}
 
-    assert(pt != PAWN && is_ok(s));
+inline Bitboard elephant_attacks_bb(Square s, Bitboard occupied) {
+    Bitboard b = 0;
+    for (int k = 0, n = ElephantMoveCount[s]; k < n; ++k)
+        if (!(occupied & ElephantMoves[s][k].legs))
+            b |= ElephantMoves[s][k].to;
+    return b;
+}
 
-    [[maybe_unused]] const auto [bishop, rook] = dual_magic(s).both_attacks_bb(occupied);
+// Squares attacked by a soldier of the given colour standing on s
+inline Bitboard pawn_attacks_bb(Color c, Square s) { return PawnAttackBB[c][s]; }
 
+// Squares from which a soldier of the given colour attacks s
+inline Bitboard pawn_attackers_bb(Color c, Square s) { return PawnAttackersBB[c][s]; }
+
+// Attacks of the given piece type assuming the board is occupied according to the
+// passed Bitboard. For the cannon see cannon_attacks_bb(). Soldiers depend on the colour.
+inline Bitboard attacks_bb(PieceType pt, Square s, Bitboard occupied) {
+    assert(pt != PAWN && pt != CANNON && is_ok(s));
     switch (pt)
     {
-    case BISHOP :
-        return bishop;
     case ROOK :
-        return rook;
-    case QUEEN :
-        return bishop | rook;
-    default :
-        return PseudoAttacks[pt][s];
+        return rook_attacks_bb(s, occupied);
+    case KNIGHT :
+        return horse_attacks_bb(s, occupied);
+    case BISHOP :
+        return elephant_attacks_bb(s, occupied);
+    default :  // KING, ADVISOR
+        return PalaceStepBB[s];
     }
 }
 
-inline std::pair<Bitboard, Bitboard> both_attacks_bb(Square s, Bitboard occupied) {
-    return dual_magic(s).both_attacks_bb(occupied);
+// Horse/elephant: is the move from -> to unobstructed?
+inline bool leaper_path_clear(PieceType pt, Square from, Square to, Bitboard occupied) {
+    const int idx = pt == BISHOP;
+    return !(occupied & LeapLeg1[idx][from][to]) && !(occupied & LeapLeg2[idx][from][to]);
 }
 
 }  // namespace Stockfish::Attacks

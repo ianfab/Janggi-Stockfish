@@ -33,11 +33,9 @@
 
 #include "history.h"
 #include "misc.h"
-#include "nnue/nnue_accumulator.h"
 #include "numa.h"
 #include "position.h"
 #include "score.h"
-#include "syzygy/tbprobe.h"
 #include "timeman.h"
 #include "types.h"
 
@@ -53,10 +51,6 @@ enum NodeType {
 class TranspositionTable;
 class ThreadPool;
 class OptionsMap;
-
-namespace Eval::NNUE {
-class Network;
-}
 
 namespace Search {
 
@@ -161,8 +155,6 @@ struct RootMove {
     bool        inexactUpper     = false;  // one-sided bound here. See also `enum Bound` in types.h
     bool        previousScoreExact = false;
     int         selDepth           = 0;
-    int         tbRank             = 0;
-    Value       tbScore;
     RootPVMoves pv, previousPV;
 };
 
@@ -196,19 +188,16 @@ struct SharedState {
     SharedState(const OptionsMap&                                        optionsMap,
                 ThreadPool&                                              threadPool,
                 TranspositionTable&                                      transpositionTable,
-                std::map<NumaIndex, SharedHistories>&                    sharedHists,
-                const LazyNumaReplicatedSystemWide<Eval::NNUE::Network>& net) :
+                std::map<NumaIndex, SharedHistories>&                    sharedHists) :
         options(optionsMap),
         threads(threadPool),
         tt(transpositionTable),
-        sharedHistories(sharedHists),
-        network(net) {}
+        sharedHistories(sharedHists) {}
 
-    const OptionsMap&                                        options;
-    ThreadPool&                                              threads;
-    TranspositionTable&                                      tt;
-    std::map<NumaIndex, SharedHistories>&                    sharedHistories;
-    const LazyNumaReplicatedSystemWide<Eval::NNUE::Network>& network;
+    const OptionsMap&                     options;
+    ThreadPool&                           threads;
+    TranspositionTable&                   tt;
+    std::map<NumaIndex, SharedHistories>& sharedHistories;
 };
 
 class Worker;
@@ -325,7 +314,6 @@ class Worker {
 
     bool is_mainthread() const { return threadIdx == 0; }
 
-    void ensure_network_replicated();
 
     // Public because they need to be updatable by the stats
     ButterflyHistory mainHistory;
@@ -372,7 +360,7 @@ class Worker {
     LimitsType limits;
 
     usize              pvIdx, pvLast;
-    RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
+    RelaxedAtomic<u64> nodes, bestMoveChanges;
     int                selDepth, nmpMinPly;
 
     Position  rootPos;
@@ -388,16 +376,9 @@ class Worker {
     // The main thread has a SearchManager, the others have a nullptr
     std::unique_ptr<SearchManager> manager;
 
-    Tablebases::Config tbConfig;
-
-    const OptionsMap&                                        options;
-    ThreadPool&                                              threads;
-    TranspositionTable&                                      tt;
-    const LazyNumaReplicatedSystemWide<Eval::NNUE::Network>& network;
-
-    // Used by NNUE
-    Eval::NNUE::AccumulatorStack  accumulatorStack;
-    Eval::NNUE::AccumulatorCaches refreshTable;
+    const OptionsMap&   options;
+    ThreadPool&         threads;
+    TranspositionTable& tt;
 
     friend class Stockfish::ThreadPool;
     friend class SearchManager;

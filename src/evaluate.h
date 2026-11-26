@@ -29,24 +29,24 @@ class Position;
 
 namespace Eval {
 
-// The default net name MUST follow the format nn-[SHA256 first 12 digits].nnue
-// for the build process (profile-build and fishtest) to work. Do not change the
-// name of the macro or the location where this macro is defined, as it is used
-// in the Makefile/Fishtest.
-#define EvalFileDefaultName "nn-bddd9d57eb87.nnue"
+// Hand-crafted evaluation: material + piece-square tables.
+//
+// The evaluation is intentionally kept behind the single function evaluate() so that
+// a neural network can be plugged back in later: Position::do_move() already records
+// the changed pieces in StateInfo::dirtyPiece (see types.h), which is what an
+// incremental NNUE accumulator needs.
 
-namespace NNUE {
-class Network;
-struct AccumulatorCaches;
-class AccumulatorStack;
-}
+// Piece-square tables (including the material value), from the owner's point of view.
+// Filled by init(), which must be called at startup before any Position is set.
+extern Value PSQ[PIECE_NB][SQUARE_NB];
 
-std::string trace(Position& pos, const Eval::NNUE::Network& network);
+void init();
 
-Value evaluate(const NNUE::Network&           network,
-               const Position&                pos,
-               Eval::NNUE::AccumulatorStack&  accumulators,
-               Eval::NNUE::AccumulatorCaches& caches);
+std::string trace(const Position& pos);
+
+// Static evaluation from the side to move's point of view
+Value evaluate(const Position& pos);
+
 }  // namespace Eval
 
 }  // namespace Stockfish

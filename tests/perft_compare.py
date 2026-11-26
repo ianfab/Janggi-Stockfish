@@ -43,22 +43,26 @@ def apply_moves_fen(fsf, fen, moves):
     return pyffish.get_fen("janggi", fen, moves)
 
 
-def compare(ours, fsf, fen, depth, path=(), verbose=True):
+def compare(ours, fsf, fen, depth, path=(), verbose=True, log=print):
     a, ta = divide(ours, fen, depth, False)
     b, tb = divide(fsf, fen, depth, True)
     if a == b and ta == tb:
         return True
-    print(f"MISMATCH at depth {depth} after {' '.join(path) or '(root)'}: fen {fen}")
-    print(f"  totals ours={ta} fsf={tb}")
+    log(f"MISMATCH at depth {depth} after {' '.join(path) or '(root)'}: fen {fen}")
+    log(f"  totals ours={ta} fsf={tb}")
     for m in sorted(set(a) | set(b)):
         if a.get(m) != b.get(m):
-            print(f"  {m}: ours={a.get(m)} fsf={b.get(m)}")
+            log(f"  {m}: ours={a.get(m)} fsf={b.get(m)}")
     if depth > 1:
         for m in sorted(set(a) & set(b)):
             if a[m] != b[m]:
                 import pyffish
-                nfen = pyffish.get_fen("janggi", fen, [m])
-                compare(ours, fsf, nfen, depth - 1, path + (m,), verbose)
+                try:
+                    nfen = pyffish.get_fen("janggi", fen, [m])
+                except Exception as e:  # e.g. FSF considers the move illegal
+                    log(f"  (cannot descend into {m}: {e})")
+                    continue
+                compare(ours, fsf, nfen, depth - 1, path + (m,), verbose, log)
                 break
     return False
 

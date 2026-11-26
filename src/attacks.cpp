@@ -126,7 +126,9 @@ void init() {
                 b |= sq(f - 1, r);
             if (on_board(f + 1, r))
                 b |= sq(f + 1, r);
-            if (PalaceBB[~c] & s)
+            // Fairy-Stockfish lets soldiers use the diagonal lines of either palace
+            // (a soldier can only reach its own palace in artificial positions)
+            if (AnyPalaceBB & s)
                 for (int k = 0; k < 4; ++k)
                 {
                     bool forward = c == WHITE ? ddr[k] > 0 : ddr[k] < 0;

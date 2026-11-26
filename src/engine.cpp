@@ -239,6 +239,13 @@ std::string Engine::visualize() const {
     return ss.str();
 }
 
+// Describes whether the current position is adjudicated (see Position::is_game_end)
+std::string Engine::game_end_info() const {
+    Value result = VALUE_NONE;
+    bool  over   = pos.is_game_end(result, 0);
+    return std::string("gameend ") + (over ? "1 " : "0 ") + std::to_string(over ? result : 0);
+}
+
 int Engine::get_hashfull(int maxAge) const { return tt.hashfull(maxAge); }
 
 std::vector<std::pair<usize, usize>> Engine::get_bound_thread_count_by_numa_node() const {

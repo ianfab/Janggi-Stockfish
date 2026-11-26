@@ -1,93 +1,49 @@
 #!/bin/bash
-# verify perft numbers (positions from https://www.chessprogramming.org/Perft_Results)
+# Verify perft node counts. The expected numbers were produced with Fairy-Stockfish
+# (UCI_Variant janggi); see tests/perft_compare.py for a live comparison.
+# Usage (from the repository root or src/):  tests/perft.sh [path/to/engine]
 
-TESTS_FAILED=0
+EXE=${1:-./stockfish}
+[ -x "$EXE" ] || EXE=./src/stockfish
 
-error()
-{
-  echo "perft testing failed on line $1"
-  exit 1
-}
-trap 'error ${LINENO}' ERR
-
-echo "perft testing started"
-
-EXPECT_SCRIPT=$(mktemp)
-
-cat << 'EOF' > $EXPECT_SCRIPT
-#!/usr/bin/expect -f
-set timeout 120
-lassign [lrange $argv 0 4] pos depth result chess960 logfile
-log_file -noappend $logfile
-spawn ./stockfish
-if {$chess960 == "true"} {
-  send "setoption name UCI_Chess960 value true\n"
-}
-send "position $pos\ngo perft $depth\n"
-expect {
-  "Nodes searched: $result" {}
-  timeout {puts "TIMEOUT: Expected $result nodes"; exit 1}
-  eof {puts "EOF: Stockfish crashed"; exit 2}
-}
-send "quit\n"
-expect eof
-EOF
-
-chmod +x $EXPECT_SCRIPT
+FAILED=0
 
 run_test() {
-  local pos="$1"
-  local depth="$2"
-  local expected="$3"
-  local chess960="$4"
-  local tmp_file=$(mktemp)
-
-  echo -n "Testing depth $depth: ${pos:0:40}... "
-
-  if $EXPECT_SCRIPT "$pos" "$depth" "$expected" "$chess960" "$tmp_file" > /dev/null 2>&1; then
-    echo "OK"
-    rm -f "$tmp_file"
+  local fen="$1" depth="$2" expected="$3"
+  local got
+  got=$(printf 'position fen %s\ngo perft %s\nquit\n' "$fen" "$depth" | "$EXE" 2>/dev/null \
+        | grep "Nodes searched" | awk '{print $3}')
+  if [ "$got" != "$expected" ]; then
+    echo "FAIL depth $depth: expected $expected, got $got for '$fen'"
+    FAILED=1
   else
-    local exit_code=$?
-    echo "FAILED (exit code: $exit_code)"
-    echo "===== Output for failed test ====="
-    cat "$tmp_file"
-    echo "=================================="
-    rm -f "$tmp_file"
-    TESTS_FAILED=1
+    echo "ok   depth $depth: $got"
   fi
 }
 
-# standard positions
+echo "perft testing started"
 
-run_test "startpos" 7 3195901860 "false"
-run_test "fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -" 5 193690690 "false"
-run_test "fen 8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -" 7 178633661 "false"
-run_test "fen r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1" 6 706045033 "false"
-run_test "fen rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8" 5 89941194 "false"
-run_test "fen r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10" 5 164075551 "false"
-run_test "fen r7/4p3/5p1q/3P4/4pQ2/4pP2/6pp/R3K1kr w Q - 1 3" 5 11609488 "false"
+run_test "rnba1abnr/4k4/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/4K4/RNBA1ABNR w - - 0 1" 5 35243995
+run_test "4k4/9/9/9/9/9/9/9/9/4K4 w - - 0 1" 5 594
+run_test "3k5/9/9/4r4/9/9/4R4/9/9/3K5 w - - 0 1" 5 146877
+run_test "4ka3/9/4c4/9/9/9/9/4C4/9/3AK4 w - - 0 1" 5 10453
+run_test "3ak4/9/3c1c3/9/9/9/9/3C1C3/9/3AK4 w - - 0 1" 5 4265
+run_test "3k1a3/4a4/9/9/2p6/9/9/3p5/4A4/3K1R3 w - - 0 1" 5 1539920
+run_test "4k4/4c4/9/9/9/9/9/9/4C4/3K5 w - - 0 1" 5 281
+run_test "3k5/9/9/9/9/9/9/9/R8/5K3 w - - 0 1" 5 110098
+run_test "1rba1abnr/4k4/2n3c2/p1p1p2pp/9/3N5/P2PPP1c1/RC4NC1/4K4/2B1AAB1R b - - 1 8" 4 2385887
+run_test "4ka3/4a4/c4nn2/p3b4/3pp2pp/9/BP1PPP3/3N1CN2/4A4/3KA1B2 b - - 9 29" 4 1240486
+run_test "9/3ak4/5c3/p8/7pp/9/1PP1Bn3/3A5/4A4/4K2N1 b - - 13 50" 4 270993
+run_test "9/4a4/3ck4/B8/3p5/4pp3/3PP4/4A4/4A4/4K4 b - - 17 71" 4 148184
+run_test "4c4/4ak3/9/3P5/9/9/6p2/4p4/3AAB3/3K5 b - - 36 92" 4 54321
+run_test "2ba1abnr/9/r1nc1k3/p1pp2pp1/7c1/9/P1P1P1NPP/1CC1K4/9/RNBA1AB1R b - - 15 8" 4 3129306
+run_test "3k1a3/n3a4/3rr4/pp2n1pp1/3b1N3/2R4P1/1P1PP4/2R6/9/2BKCAB2 b - - 19 29" 4 3192105
+run_test "9/3kab3/2n1a4/6B2/1p1pP4/2P2B1P1/3N5/9/4A4/3K5 b - - 2 50" 4 299689
+run_test "3k5/4aa3/9/4P4/3b3B1/1N3B3/4n4/4K4/4A4/9 b - - 19 71" 4 236062
+run_test "9/4a1P2/3k5/2B6/9/9/9/3K5/4A4/9 b - - 13 92" 4 2563
 
-# chess960 positions
-
-run_test "fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w AHah - 0 1" 6 119060324 "true"
-run_test "fen 1rqbkrbn/1ppppp1p/1n6/p1N3p1/8/2P4P/PP1PPPP1/1RQBKRBN w FBfb - 0 9" 6 191762235 "true"
-run_test "fen rbbqn1kr/pp2p1pp/6n1/2pp1p2/2P4P/P7/BP1PPPP1/R1BQNNKR w HAha - 0 9" 6 924181432 "true"
-run_test "fen rqbbknr1/1ppp2pp/p5n1/4pp2/P7/1PP5/1Q1PPPPP/R1BBKNRN w GAga - 0 9" 6 308553169 "true"
-run_test "fen 4rrb1/1kp3b1/1p1p4/pP1Pn2p/5p2/1PR2P2/2P1NB1P/2KR1B2 w D - 0 21" 6 872323796 "true"
-run_test "fen 1rkr3b/1ppn3p/3pB1n1/6q1/R2P4/4N1P1/1P5P/2KRQ1B1 b Dbd - 0 14" 6 2678022813 "true"
-run_test "fen qbbnrkr1/p1pppppp/1p4n1/8/2P5/6N1/PPNPPPPP/1BRKBRQ1 b FCge - 1 3" 6 521301336 "true"
-run_test "fen rr6/2kpp3/1ppn2p1/p2b1q1p/P4P1P/1PNN2P1/2PP4/1K2R2R b E - 1 20" 2 1438 "true"
-run_test "fen rr6/2kpp3/1ppn2p1/p2b1q1p/P4P1P/1PNN2P1/2PP4/1K2RR2 w E - 0 20" 3 37340 "true"
-run_test "fen rr6/2kpp3/1ppnb1p1/p2Q1q1p/P4P1P/1PNN2P1/2PP4/1K2RR2 b E - 2 19" 4 2237725 "true"
-run_test "fen rr6/2kpp3/1ppnb1p1/p4q1p/P4P1P/1PNN2P1/2PP2Q1/1K2RR2 w E - 1 19" 4 2098209 "true"
-run_test "fen rr6/2kpp3/1ppnb1p1/p4q1p/P4P1P/1PNN2P1/2PP2Q1/1K2RR2 w E - 1 19" 5 79014522 "true"
-run_test "fen rr6/2kpp3/1ppnb1p1/p4q1p/P4P1P/1PNN2P1/2PP2Q1/1K2RR2 w E - 1 19" 6 2998685421 "true"
-
-rm -f $EXPECT_SCRIPT
-echo "perft testing completed"
-
-if [ $TESTS_FAILED -ne 0 ]; then
-  echo "Some tests failed"
+if [ $FAILED -ne 0 ]; then
+  echo "perft testing FAILED"
   exit 1
 fi
+echo "perft testing OK"

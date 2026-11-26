@@ -36,10 +36,10 @@ std::string pretty(Bitboard b);
 }  // namespace Stockfish::Bitboards
 
 constexpr auto SquareBB = [] {
-    std::array<Bitboard, SQUARE_NB> SquareBB{};
+    std::array<Bitboard, SQUARE_NB> table{};
     for (Square s = SQ_A1; s <= SQ_I10; ++s)
-        SquareBB[s] = (Bitboard(1) << u8(s));
-    return SquareBB;
+        table[s] = (Bitboard(1) << u8(s));
+    return table;
 }();
 
 constexpr Bitboard square_bb(Square s) {

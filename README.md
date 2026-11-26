@@ -33,6 +33,15 @@ The exact rules are described in [docs/RULES.md](docs/RULES.md). Notation:
 
 Besides the UCI commands there are `d` (show the position), `eval`, `bench` and `go perft N`.
 
+## Tests
+
+* `tests/perft.sh`: move counts of a set of positions
+* `tests/unit_test.sh`: consistency of move generation, legality, check detection
+* `tests/perft_compare.py`, `tests/gameend_compare.py`: comparison of the move generation and of the end of the game
+  with Fairy-Stockfish (binary) and pyffish
+
+Every commit that changes the search or the evaluation states the node count of `bench` in its message.
+
 ## Terms of use
 
 Janggi-Stockfish is free and distributed under the

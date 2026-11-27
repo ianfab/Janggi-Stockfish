@@ -49,7 +49,7 @@
     #endif
     #define NNUE_STR2(x) #x
     #define NNUE_STR(x) NNUE_STR2(x)
-    #define NNUE_EMBED_FILE NNUE_STR(NNUE_EMBED_DIR) "/janggi-fsfhka9x10-g1b-20261126-b9438664.nnue"
+    #define NNUE_EMBED_FILE NNUE_STR(NNUE_EMBED_DIR) "/janggi-fsfhka9x10-g3l075-20261127-654c6602.nnue"
 
     #if defined(__APPLE__)
         #define NNUE_SYM(x) "_" #x

@@ -254,7 +254,7 @@ std::optional<PositionSetError> Position::set(const std::string& fenStr) {
 // Sets king attacks and the hash keys, material etc. of the position
 void Position::set_state() const {
 
-    st->key = st->pawnKey = st->minorPieceKey = 0;
+    st->key = st->pawnKey = 0;
     st->nonPawnKey[WHITE] = st->nonPawnKey[BLACK] = 0;
     st->nonPawnMaterial[WHITE] = st->nonPawnMaterial[BLACK] = VALUE_ZERO;
     st->psq                                                  = 0;
@@ -282,8 +282,6 @@ void Position::set_state() const {
         else
         {
             st->nonPawnKey[color_of(pc)] ^= Zobrist::psq[pc][s];
-            if (pt == KNIGHT || pt == BISHOP || pt == ADVISOR)
-                st->minorPieceKey ^= Zobrist::psq[pc][s];
             if (is_major(pt))
                 st->nonPawnMaterial[color_of(pc)] += PieceValue[pc];
         }
@@ -682,8 +680,6 @@ void Position::do_move(Move m, bool givesCheck) {
             else
             {
                 st->nonPawnKey[them] ^= Zobrist::psq[captured][to];
-                if (cpt == KNIGHT || cpt == BISHOP || cpt == ADVISOR)
-                    st->minorPieceKey ^= Zobrist::psq[captured][to];
                 if (is_major(cpt))
                     st->nonPawnMaterial[them] -= PieceValue[captured];
             }
@@ -703,8 +699,6 @@ void Position::do_move(Move m, bool givesCheck) {
         else
         {
             st->nonPawnKey[us] ^= delta;
-            if (type_of(pc) == KNIGHT || type_of(pc) == BISHOP || type_of(pc) == ADVISOR)
-                st->minorPieceKey ^= delta;
         }
         st->psq += us == WHITE ? Eval::PSQ[pc][to] - Eval::PSQ[pc][from]
                                : -(Eval::PSQ[pc][to] - Eval::PSQ[pc][from]);

@@ -58,7 +58,6 @@ struct alignas(64) StateInfo {
 
     // Copied when making a move
     Key   pawnKey;
-    Key   minorPieceKey;
     Key   nonPawnKey[COLOR_NB];
     Value nonPawnMaterial[COLOR_NB];  // value of rooks, cannons and horses
     int   psq;                        // piece-square score (white minus black)
@@ -160,7 +159,6 @@ class Position {
     Key key() const;
     Key prefetch_key(Move m) const;
     Key pawn_key() const;
-    Key minor_piece_key() const;
     Key non_pawn_key(Color c) const;
 
     // Other properties of the position
@@ -354,7 +352,6 @@ inline Key Position::adjust_key50(Key k) const {
 
 inline Key Position::pawn_key() const { return st->pawnKey ^ sideToMove; }
 
-inline Key Position::minor_piece_key() const { return st->minorPieceKey ^ sideToMove; }
 
 inline Key Position::non_pawn_key(Color c) const { return st->nonPawnKey[c] ^ sideToMove; }
 

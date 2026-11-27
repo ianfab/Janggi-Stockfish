@@ -35,7 +35,7 @@ class Position;
 namespace Eval::NNUE {
 
 // Default network, embedded into the binary (unless built with NNUE_EMBEDDING_OFF)
-constexpr const char* EvalFileDefaultName = "janggi-fsfhka9x10-g3l075-20261127-654c6602.nnue";
+constexpr const char* EvalFileDefaultName = "janggi-fsfhka9x10-g4l075-20261127-0c5c04ef.nnue";
 
 constexpr int FtHalfDims   = 512;    // feature transformer outputs per perspective
 constexpr int FtInputDims  = 10530;  // 9 king buckets * (13 piece planes * 90 squares)

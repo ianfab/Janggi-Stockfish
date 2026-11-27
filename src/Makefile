@@ -1403,7 +1403,7 @@ misc.o: git_metadata := $(if $(GIT_SHA),-DGIT_SHA=$(GIT_SHA)) $(if $(GIT_DATE),-
 misc.o: compile_date := $(COMPILER_DATE)
 
 # The default network is embedded into nnue.o with .incbin (no download needed)
-NET_FILE = janggi-fsfhka9x10-g3l075-20261127-654c6602.nnue
+NET_FILE = janggi-fsfhka9x10-g4l075-20261127-0c5c04ef.nnue
 nnue.o: $(NET_FILE)
 CXXFLAGS += -DNNUE_EMBED_DIR=$(CURDIR)
 

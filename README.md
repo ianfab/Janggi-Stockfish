@@ -46,6 +46,18 @@ Fairy-Stockfish Janggi networks, see [docs/NNUE.md](docs/NNUE.md).
 Another network can be loaded with the option `EvalFile`. With `Use NNUE` set to false the engine uses a simple
 evaluation from material and piece-square tables.
 
+## Training data
+
+The command `generate_training_data` plays games of the engine against itself and writes the positions in the binary
+format of [variant-nnue-tools](https://github.com/fairy-stockfish/variant-nnue-tools), for example:
+
+```
+setoption name Threads value 4
+generate_training_data depth 8 count 1000000 book openings.epd output_file_name train.bin
+```
+
+The options are parsed at the end of `src/gensfen.cpp`.
+
 ## Tests
 
 * `tests/perft.sh`: move counts of a set of positions

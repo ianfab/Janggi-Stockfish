@@ -210,6 +210,15 @@ std::optional<PositionSetError> Engine::set_position(const std::string&         
     return std::nullopt;
 }
 
+void Engine::set_position(const Position& other) {
+    pos.set(other.fen());
+    pos.copy_state_infos(other);
+}
+
+const Search::RootMoves& Engine::last_root_moves() const {
+    return threads.main_thread()->worker->root_moves();
+}
+
 // modifiers
 
 bool Engine::set_numa_config_from_option(const std::string& o) {

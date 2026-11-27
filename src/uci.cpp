@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "benchmark.h"
+#include "gensfen.h"
 #include "engine.h"
 #include "memory.h"
 #include "movegen.h"
@@ -149,6 +150,8 @@ void UCIEngine::loop() {
             sync_cout << engine.visualize() << sync_endl;
         else if (token == "eval")
             engine.trace_eval();
+        else if (token == "generate_training_data")
+            Tools::generate_training_data(is, engine.get_options());
         else if (token == "gameend")
             sync_cout << engine.game_end_info() << sync_endl;
         else if (token == "compiler")

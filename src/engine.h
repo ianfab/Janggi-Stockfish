@@ -74,6 +74,11 @@ class Engine {
     std::optional<PositionSetError> set_position(const std::string&              fen,
                                                  const std::vector<std::string>& moves);
 
+    // Sets the root position (including its history) from another position
+    void set_position(const Position& other);
+    // Root moves (best first) of the last finished search, see tools in gensfen.cpp
+    const Search::RootMoves& last_root_moves() const;
+
     // modifiers
 
     bool set_numa_config_from_option(const std::string& o);

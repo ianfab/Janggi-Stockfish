@@ -314,6 +314,9 @@ class Worker {
 
     bool is_mainthread() const { return threadIdx == 0; }
 
+    // Root moves of the last search (read-only access for tools such as the data generator)
+    const RootMoves& root_moves() const { return rootMoves; }
+
 
     // Public because they need to be updatable by the stats
     ButterflyHistory mainHistory;

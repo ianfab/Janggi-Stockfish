@@ -193,8 +193,11 @@ void Search::Worker::start_searching() {
 
     if (rootMoves.empty())
     {
-        main_manager()->updates.onUpdateNoMoves(
-          {0, {rootPos.checkers() ? -VALUE_MATE : VALUE_DRAW, rootPos}});
+        // No legal moves: checkmate, or a game ended by counting (double pass / bikjang, n-move rule)
+        Value rootResult = rootPos.checkers() ? -VALUE_MATE : VALUE_DRAW;
+        if (!rootPos.checkers())
+            rootPos.is_game_end(rootResult, 0);
+        main_manager()->updates.onUpdateNoMoves({0, {rootResult, rootPos}});
         main_manager()->updates.onBestmove(UCIEngine::move(Move::none()), "");
         return;
     }

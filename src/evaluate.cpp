@@ -93,8 +93,8 @@ Value evaluate(const Position& pos) {
     else
         v = pos.psq_score() + Tempo;
 
-    // Damp the evaluation when the fifty-move adjudication gets close
-    v -= v * pos.rule50_count() / 400;
+    // No rule50 damping: in Janggi the n-move rule ends the game by material counting (decisive),
+    // not as a draw, so damping towards 0 is wrong.
 
     // Guarantee that the evaluation does not hit the mate range
     return std::clamp(v, VALUE_ADJUDICATED_LOSS_IN_MAX_PLY + 1, VALUE_ADJUDICATED_WIN_IN_MAX_PLY - 1);

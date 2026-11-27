@@ -427,15 +427,21 @@ bool Position::legal_unchecked(Move m) const {
     if (from == to)
         return st->bikjang || !st->checkersBB;
 
-    const PieceType pt        = type_of(piece_on(from));
-    const Bitboard  occupied  = (pieces() ^ from) | to;
-    Bitboard        cannons   = pieces(CANNON);
+    const PieceType pt = type_of(piece_on(from));
+    const Square    ksq = pt == KING ? to : king_square(us);
+
+    // Fast path: not in check, no confrontation, and the move touches no square
+    // that can influence attacks on our king
+    if (!st->checkersBB && !st->bikjang && pt != KING
+        && !(Attacks::KingZoneBB[ksq] & (square_bb(from) | square_bb(to))))
+        return true;
+
+    const Bitboard occupied = (pieces() ^ from) | to;
+    Bitboard       cannons  = pieces(CANNON);
     if (pt == CANNON)
         cannons = (cannons ^ from) | to;
     else
         cannons &= ~square_bb(to);
-
-    const Square ksq = pt == KING ? to : king_square(us);
 
     // While the kings face each other, the move must break the confrontation
     if (st->bikjang && facing(ksq, king_square(~us), occupied))
@@ -530,6 +536,10 @@ bool Position::gives_check(Move m) const {
         else if (Attacks::rook_attacks_bb(to, occupied) & ksq)
             return true;
     }
+
+    // Discovered check needs a change on a square that influences attacks on the king
+    if (!(Attacks::KingZoneBB[ksq] & (square_bb(from) | square_bb(to))))
+        return false;
 
     // Discovered check (or a check by another piece changed by the new occupancy)
     return bool(attackers_to(ksq, occupied, us, cannons) & ~square_bb(from));

@@ -42,6 +42,7 @@
 #include "position.h"
 #include "thread.h"
 #include "timeman.h"
+#include "tune.h"
 #include "tt.h"
 #include "types.h"
 #include "uci.h"
@@ -57,6 +58,20 @@ inline int lmr_divisor(int depth) {
 using namespace Search;
 
 namespace {
+
+// Margins of the pruning in search
+constexpr int RfpBase     = 45;     // reverse futility: mult = min(RfpBase + RfpSlope*depth, RfpMax)
+constexpr int RfpSlope    = 4;
+constexpr int RfpMax      = 85;
+constexpr int RfpImpr     = 2789;   // improving discount
+constexpr int RfpOppWorse = 335;    // opponentWorsening discount
+constexpr int RazorMult   = 342;    // razoring: eval < alpha - RazorMult*depth
+constexpr int QFutMult    = 119;    // parent-node quiet futility: staticEval + QFutMult*lmrDepth + QFutAlpha*(eval>alpha) + QFutBase
+constexpr int QFutAlpha   = 90;
+constexpr int QFutBase    = 164;
+constexpr int AspBase     = 5;      // aspiration window initial delta
+constexpr int AspDiv      = 10193;
+constexpr int AspGrow     = 47;     // delta += AspGrow*delta/128
 
 constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 
@@ -355,7 +370,7 @@ bool Search::Worker::iterative_deepening() {
             selDepth = 0;
 
             // Reset aspiration window starting size
-            delta     = 5 + threadIdx % 8 + std::abs(rootMoves[pvIdx].meanSquaredScore) / 10193;
+            delta     = AspBase + threadIdx % 8 + std::abs(rootMoves[pvIdx].meanSquaredScore) / AspDiv;
             Value avg = rootMoves[pvIdx].averageScore;
             alpha     = std::max(avg - delta, -VALUE_INFINITE);
             beta      = std::min(avg + delta, VALUE_INFINITE);
@@ -417,7 +432,7 @@ bool Search::Worker::iterative_deepening() {
                 else
                     break;
 
-                delta += 47 * delta / 128;
+                delta += AspGrow * delta / 128;
 
                 assert(alpha >= -VALUE_INFINITE && beta <= VALUE_INFINITE);
             }
@@ -915,7 +930,7 @@ Value Search::Worker::search(
 
     // Step 8. Razoring
     // If eval is really low, skip search entirely and return the qsearch value
-    if (allNode && eval < alpha - 342 * depth && !seekMate)
+    if (allNode && eval < alpha - RazorMult * depth && !seekMate)
         return qsearch<NonPV>(pos, ss, alpha, beta);
 
     // Step 9. Futility pruning: child node
@@ -923,11 +938,11 @@ Value Search::Worker::search(
     if (!ss->ttPv && depth < (seekMate ? 6 : 19) && eval >= beta && (!ttData.move || ttCapture)
         && !is_loss(beta) && !is_win(eval))
     {
-        Value futilityMult = std::min(45 + depth * 4, 85);
+        Value futilityMult = std::min(RfpBase + depth * RfpSlope, RfpMax);
         futilityMult -= 20 * !ss->ttHit;
 
         Value futilityMargin = futilityMult * depth
-                             - (2789 * improving + 335 * opponentWorsening) * futilityMult / 1024
+                             - (RfpImpr * improving + RfpOppWorse * opponentWorsening) * futilityMult / 1024
                              + std::abs(correctionValue) / 198435;
 
         if (eval - futilityMargin >= beta)
@@ -1141,7 +1156,7 @@ moves_loop:  // When in check, search starts here
                 lmrDepth += history / lmr_divisor(depth);
 
                 Value futilityValue =
-                  ss->staticEval + 119 * lmrDepth + 90 * (ss->staticEval > alpha) + 164;
+                  ss->staticEval + QFutMult * lmrDepth + QFutAlpha * (ss->staticEval > alpha) + QFutBase;
 
                 // Futility pruning: parent node
                 // (*Scaler): Generally, more frequent futility pruning scales well

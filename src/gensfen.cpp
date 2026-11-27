@@ -172,6 +172,7 @@ struct Params {
     int         randomMoveMinPly   = 1;
     int         randomMoveMaxPly   = 24;
     int         randomMoveCount    = 5;
+    int         randomMoveCountMax = -1;  // >= randomMoveCount: per game count drawn uniformly from [count, max]
     int         randomMultiPv      = 5;
     int         randomMultiPvDiff  = 100;
     int         randomMultiPvDepth = -1;
@@ -181,6 +182,10 @@ struct Params {
     bool        drawByLowScore     = true;
     bool        filterCaptures     = true;
     bool        filterChecks       = false;
+    bool        filterPendingCaps  = false;  // skip positions where the side to move has a winning capture (SEE > 0)
+    int         writeScoreLimit    = 0;      // > 0: do not write positions with |score| above it (they are still played on)
+    int         thinMaterial       = 0;      // > 0: positions with total material value >= this ...
+    double      thinKeep           = 1.0;    // ... are written with this probability (ending-phase oversampling)
     std::string outputFileName     = "training_data";
     std::string book;
     std::string seed;
@@ -335,12 +340,16 @@ void Generator::worker(usize id, u64 seed) {
 
         // random move plies (variant-nnue-tools: random_move_count plies out of
         // [random_move_min_ply, random_move_max_ply])
-        std::vector<char> randomFlag(size_t(params.randomMoveMaxPly + params.randomMoveCount), 0);
+        const int gameRandomCount =
+          params.randomMoveCountMax > params.randomMoveCount
+            ? params.randomMoveCount + int(rnd(params.randomMoveCountMax - params.randomMoveCount + 1))
+            : params.randomMoveCount;
+        std::vector<char> randomFlag(size_t(params.randomMoveMaxPly + gameRandomCount), 0);
         {
             std::vector<int> a;
             for (int i = std::max(params.randomMoveMinPly - 1, 0); i < params.randomMoveMaxPly; ++i)
                 a.push_back(i);
-            for (int i = 0; i < std::min(params.randomMoveCount, int(a.size())); ++i)
+            for (int i = 0; i < std::min(gameRandomCount, int(a.size())); ++i)
             {
                 std::swap(a[i], a[i + rnd(a.size() - i)]);
                 randomFlag[a[i]] = 1;
@@ -440,9 +449,27 @@ void Generator::worker(usize id, u64 seed) {
 
             scoreHist.push_back(score);
 
-            if (ply >= params.writeMinPly && !seenBefore(pos.key()) && !pos.checkers()
-                && !(params.filterCaptures && pos.capture(best))
-                && !(params.filterChecks && pos.gives_check(best)))
+            bool write = ply >= params.writeMinPly && !pos.checkers()
+                      && !(params.filterCaptures && pos.capture(best))
+                      && !(params.filterChecks && pos.gives_check(best));
+            if (write && params.writeScoreLimit > 0 && std::abs(score) > params.writeScoreLimit)
+                write = false;
+            if (write && params.filterPendingCaps)
+                for (const Move m : MoveList<ALL>(pos))
+                    if (pos.capture(m) && pos.see_ge(m, 1))
+                    {
+                        write = false;
+                        break;
+                    }
+            if (write && params.thinMaterial > 0 && params.thinKeep < 1.0)
+            {
+                // total material value (counting-rule values R13 C7 H5 E3 A3 P2, both sides)
+                const int mat = 13 * pos.count<ROOK>() + 7 * pos.count<CANNON>() + 5 * pos.count<KNIGHT>()
+                              + 3 * pos.count<BISHOP>() + 3 * pos.count<ADVISOR>() + 2 * pos.count<PAWN>();
+                if (mat >= params.thinMaterial && double(rng() >> 11) / double(u64(1) << 53) >= params.thinKeep)
+                    write = false;
+            }
+            if (write && !seenBefore(pos.key()))
             {
                 PackedSfenValue r;
                 std::memset(&r, 0, sizeof(r));
@@ -536,6 +563,16 @@ void generate_training_data(std::istringstream& is, const OptionsMap& mainOption
             get(p.randomMoveMaxPly);
         else if (token == "random_move_count")
             get(p.randomMoveCount);
+        else if (token == "random_move_count_max")
+            get(p.randomMoveCountMax);
+        else if (token == "filter_pending_captures")
+            get(p.filterPendingCaps);
+        else if (token == "write_score_limit")
+            get(p.writeScoreLimit);
+        else if (token == "thin_material")
+            get(p.thinMaterial);
+        else if (token == "thin_keep")
+            get(p.thinKeep);
         else if (token == "random_multi_pv")
             get(p.randomMultiPv);
         else if (token == "random_multi_pv_diff")
@@ -594,13 +631,22 @@ void generate_training_data(std::istringstream& is, const OptionsMap& mainOption
     std::vector<std::string> bookFens;
     if (!p.book.empty())
     {
-        std::ifstream in(p.book);
-        if (!in)
-            std::cout << "WARNING: Failed to open opening book " << p.book
-                      << ". Falling back to startpos." << std::endl;
-        for (std::string line; std::getline(in, line);)
-            if (!line.empty())
+        // several books may be given separated by commas (merged; '#' comment lines and ' ;' suffixes are skipped)
+        std::istringstream bs(p.book);
+        for (std::string file; std::getline(bs, file, ',');)
+        {
+            std::ifstream in(file);
+            if (!in)
+                std::cout << "WARNING: Failed to open opening book " << file << std::endl;
+            for (std::string line; std::getline(in, line);)
+            {
+                if (line.empty() || line[0] == '#')
+                    continue;
+                if (auto c = line.find(" ;"); c != std::string::npos)
+                    line.erase(c);
                 bookFens.push_back(line);
+            }
+        }
     }
 
     std::cout << "INFO: Executing generate_training_data command" << std::endl;

@@ -78,13 +78,29 @@ constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Reductions, singular extensions and move count pruning
+constexpr int LmrScale      = 2872;  // reductions[i] = LmrScale/128 * ln(i)
+constexpr int LmrNoImpr     = 197;   // !improving: reduction += reduction*LmrNoImpr/512
+constexpr int LmrOffset     = 697;   // r += LmrOffset
+constexpr int LmrMoveCount  = 65;    // r -= moveCount*LmrMoveCount
+constexpr int LmrCutNode    = 4026;  // cutNode: r += LmrCutNode
+constexpr int LmrStat       = 439;   // r -= statScore*LmrStat/4096
+constexpr int LmrFirstTt    = 2179;  // ttMove: r -= LmrFirstTt
+constexpr int LmrTtPv       = 3023;  // ttPv: r -= LmrTtPv + ...
+constexpr int SeDepth       = 6;     // singular search needs depth >= SeDepth + ttPv
+constexpr int SeBeta        = 59;    // singularBeta = ttValue - (SeBeta + 66*(ttPv&&!PV))*depth/63
+constexpr int SeDoubleNoCap = 152;   // doubleMargin -= SeDoubleNoCap * !ttCapture
+constexpr int SeTripleNoCap = 188;   // tripleMargin -= SeTripleNoCap * !ttCapture
+constexpr int SeNegExt      = 3;     // negative extension magnitude
+constexpr int LmpNoImpr     = 8;     // LMP count = (3+d*d)*(improving ? 16 : LmpNoImpr)/16
+
 // Reductions lookup table indexed by depth or move number.
-const std::array<int, MAX_MOVES> reductions = [] {
-    std::array<int, MAX_MOVES> table{};
-    for (usize i = 1; i < table.size(); ++i)
-        table[i] = int(2872 / 128.0 * std::log(i));
-    return table;
-}();
+std::array<int, MAX_MOVES> reductions;
+void init_reductions() {
+    for (usize i = 1; i < reductions.size(); ++i)
+        reductions[i] = int(LmrScale / 128.0 * std::log(i));
+}
+[[maybe_unused]] const bool reductions_init = (init_reductions(), true);
 
 // (*Scalers):
 // The values with Scaler asterisks have proven non-linear scaling.
@@ -1114,7 +1130,7 @@ moves_loop:  // When in check, search starts here
         if (!rootNode && pos.non_pawn_material(us) && !is_loss(bestValue))
         {
             // Skip quiet moves if movecount exceeds our threshold
-            if (moveCount >= (3 + depth * depth) / (2 - improving))
+            if (moveCount >= (3 + depth * depth) * (improving ? 16 : LmpNoImpr) / 16)
                 mp.skip_quiet_moves();
 
             // Reduced depth of the next LMR search
@@ -1182,11 +1198,11 @@ moves_loop:  // When in check, search starts here
         //
         // (*Scaler) Generally, higher singularBeta (i.e closer to ttValue)
         // and lower extension margins scale well.
-        if (!rootNode && move == ttData.move && !excludedMove && depth >= 6 + ss->ttPv
+        if (!rootNode && move == ttData.move && !excludedMove && depth >= SeDepth + ss->ttPv
             && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
             && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos) && !seekMate)
         {
-            Value singularBeta  = ttData.value - (59 + 66 * (ss->ttPv && !PvNode)) * depth / 63;
+            Value singularBeta  = ttData.value - (SeBeta + 66 * (ss->ttPv && !PvNode)) * depth / 63;
             Depth singularDepth = newDepth / 2;
 
             ss->excludedMove = move;
@@ -1196,9 +1212,9 @@ moves_loop:  // When in check, search starts here
             if (value < singularBeta)
             {
                 int corrValAdj   = std::abs(correctionValue) / 198368;
-                int doubleMargin = -2 + 204 * PvNode - 152 * !ttCapture - corrValAdj
+                int doubleMargin = -2 + 204 * PvNode - SeDoubleNoCap * !ttCapture - corrValAdj
                                  - 1175 * ttMoveHistory / 114178 - (ss->ply > rootDepth) * 38;
-                int tripleMargin = 70 + 279 * PvNode - 188 * !ttCapture + 81 * ss->ttPv - corrValAdj
+                int tripleMargin = 70 + 279 * PvNode - SeTripleNoCap * !ttCapture + 81 * ss->ttPv - corrValAdj
                                  - (ss->ply > rootDepth) * 43;
 
                 extension =
@@ -1238,7 +1254,7 @@ moves_loop:  // When in check, search starts here
             // If the ttMove is assumed to fail high over current beta or
             // if we are on a cutNode
             else if (ttData.value >= beta || cutNode)
-                extension = -3;
+                extension = -SeNegExt;
         }
 
         u64 nodeCount = rootNode ? u64(nodes) : 0;
@@ -1253,18 +1269,18 @@ moves_loop:  // When in check, search starts here
 
         // Decrease reduction for PvNodes (*Scaler)
         if (ss->ttPv)
-            r -= 3023 + PvNode * 1004 + (ttData.value > alpha) * 885
+            r -= LmrTtPv + PvNode * 1004 + (ttData.value > alpha) * 885
                + (ttData.depth >= depth) * (816 + cutNode * 940);
 
         // Base reduction offset to compensate for other tweaks
-        r += 697;
+        r += LmrOffset;
 
-        r -= moveCount * 65;
+        r -= moveCount * LmrMoveCount;
         r -= std::abs(correctionValue) / 26310;
 
         // Increase reduction for cut nodes
         if (cutNode)
-            r += 4026 + 933 * !ttData.move;
+            r += LmrCutNode + 933 * !ttData.move;
 
         // Increase reduction if ttMove is a capture
         if (ttCapture)
@@ -1276,7 +1292,7 @@ moves_loop:  // When in check, search starts here
 
         // For first picked move (ttMove) reduce reduction
         else if (move == ttData.move)
-            r -= 2179;
+            r -= LmrFirstTt;
 
         if (capture)
             ss->statScore = 873 * int(PieceValue[pos.captured_piece()]) / 128
@@ -1288,7 +1304,7 @@ moves_loop:  // When in check, search starts here
               / 1024;
 
         // Decrease/increase reduction for moves with a good/bad history
-        r -= ss->statScore * 439 / 4096;
+        r -= ss->statScore * LmrStat / 4096;
 
         if (!capture && !is_decisive(alpha))
             r += 3 * std::clamp(alpha - eval, -64, 96);
@@ -1787,7 +1803,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
 int Search::Worker::reduction(bool i, Depth d, int mn) const {
     int reductionScale = reductions[d] * reductions[mn];
-    return reductionScale + !i * reductionScale * 197 / 512 + 948;
+    return reductionScale + !i * reductionScale * LmrNoImpr / 512 + 948;
 }
 
 // elapsed() returns the time elapsed since the search started. If the

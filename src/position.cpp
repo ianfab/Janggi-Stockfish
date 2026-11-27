@@ -43,6 +43,7 @@ namespace Zobrist {
 
 Key psq[PIECE_NB][SQUARE_NB];
 Key side;
+Key pass;
 
 }  // namespace Zobrist
 
@@ -103,6 +104,7 @@ void Position::init() {
             Zobrist::psq[pc][s] = rng.rand<Key>();
 
     Zobrist::side = rng.rand<Key>();
+    Zobrist::pass = rng.rand<Key>();
 }
 
 // Returns an ASCII representation of the position
@@ -810,7 +812,7 @@ Key Position::prefetch_key(Move m) const {
 
     Key k = st->key ^ Zobrist::side;
     if (m.from_sq() == m.to_sq())
-        return k;
+        return k ^ Zobrist::pass;
 
     Piece pc       = piece_on(m.from_sq());
     Piece captured = piece_on(m.to_sq());

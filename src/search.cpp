@@ -752,6 +752,12 @@ Value Search::Worker::search(
         if (pos.is_game_end(result, ss->ply))
             return result == VALUE_DRAW ? value_draw(nodes) : result;
 
+        // A pass now ends the game by counting (double pass, or pass during bikjang):
+        // claim it if it wins. Before the TT probe, nothing is stored.
+        if ((pos.last_was_pass() || pos.bikjang()) && (!ss->inCheck || pos.bikjang())
+            && pos.material_counting_result() > 0)
+            return VALUE_ADJUDICATED - (ss->ply + 1);
+
         if (threads.stop.load(std::memory_order_relaxed) || ss->ply >= MAX_PLY)
             return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes);
 
@@ -1608,6 +1614,11 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         if (pos.is_game_end(result, ss->ply))
             return result;
     }
+
+    // A pass now ends the game by counting: claim it if it wins (see search())
+    if ((pos.last_was_pass() || pos.bikjang()) && (!ss->inCheck || pos.bikjang())
+        && pos.material_counting_result() > 0)
+        return VALUE_ADJUDICATED - (ss->ply + 1);
 
     if (ss->ply >= MAX_PLY)
         return !ss->inCheck ? evaluate(pos) : VALUE_DRAW;

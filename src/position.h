@@ -128,6 +128,7 @@ class Position {
     // Checking
     Bitboard checkers() const;
     bool     bikjang() const;
+    bool     last_was_pass() const;
 
     // Attacks to/from a given square
     Bitboard attackers_to(Square s) const;
@@ -336,8 +337,15 @@ inline Bitboard Position::threats_by(PieceType pt) const {
 inline Bitboard Position::checkers() const { return st->checkersBB; }
 
 inline bool Position::bikjang() const { return st->bikjang; }
+inline bool Position::last_was_pass() const { return st->pass; }
 
-inline Key Position::key() const { return adjust_key50(st->key); }
+namespace Zobrist {
+extern Key pass;
+}
+
+// The previous move being a pass changes the value of the position (a pass now ends the
+// game by counting), so it is part of the TT key. st->key stays board-only for repetitions.
+inline Key Position::key() const { return adjust_key50(st->key) ^ (st->pass ? Zobrist::pass : 0); }
 
 template<bool AfterMove>
 inline Key Position::adjust_key50(Key k) const {

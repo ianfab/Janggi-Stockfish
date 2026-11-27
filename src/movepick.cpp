@@ -243,7 +243,7 @@ ExtMove* MovePicker::generate_and_score() {
             int value = 2 * (*mainHist)[m.raw()];
             value += 2 * (*pawnHist)[pc][to];
             value += 2 * (*ch0)[pc][to];
-            value += (*ch1)[pc][to];
+            value += 2 * (*ch1)[pc][to];
             value += (*ch2)[pc][to];
             value += (*ch3)[pc][to];
             value += (*ch5)[pc][to];

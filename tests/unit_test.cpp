@@ -6,6 +6,7 @@
 //  - gives_check() must agree with the checkers after the move
 //  - a few hand-made SEE tests
 #include <algorithm>
+#include <cstdlib>
 #include <iostream>
 #include <set>
 #include <string>
@@ -196,7 +197,10 @@ int main() {
     Attacks::init();
     Eval::init();
     Position::init();
-    Eval::NNUE::load(Eval::NNUE::EvalFileDefaultName, "");
+    // NNUE_TEST_NET=<file>: test another net (e.g. a 1024-wide one with a binary built with nnue_l1=1024)
+    const char* testNet = std::getenv("NNUE_TEST_NET");
+    if (auto msg = Eval::NNUE::load(testNet ? testNet : Eval::NNUE::EvalFileDefaultName, ""))
+        std::cerr << *msg << std::endl;
 
     std::string line;
     int n = 0;

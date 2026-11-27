@@ -35,9 +35,18 @@ class Position;
 namespace Eval::NNUE {
 
 // Default network, embedded into the binary (unless built with NNUE_EMBEDDING_OFF)
-constexpr const char* EvalFileDefaultName = "janggi-fsfhka9x10-g4l075-20261127-0c5c04ef.nnue";
+#ifndef NNUE_DEFAULT_NET
+    #define NNUE_DEFAULT_NET "janggi-fsfhka9x10-g4l075-20261127-0c5c04ef.nnue"
+#endif
+constexpr const char* EvalFileDefaultName = NNUE_DEFAULT_NET;
 
-constexpr int FtHalfDims   = 512;    // feature transformer outputs per perspective
+// Feature transformer outputs per perspective. Compile-time: 512 (default, the embedded net)
+// or 1024 (build with `make ... nnue_l1=1024`, which defines NNUE_L1). A net file only loads in
+// a binary built for its width (the width is encoded in the FT hash).
+#ifndef NNUE_L1
+    #define NNUE_L1 512
+#endif
+constexpr int FtHalfDims   = NNUE_L1;
 constexpr int FtInputDims  = 10530;  // 9 king buckets * (13 piece planes * 90 squares)
 constexpr int PsqtBuckets  = 8;
 constexpr int LayerStacks  = 8;

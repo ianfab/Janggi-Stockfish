@@ -1403,8 +1403,22 @@ misc.o: git_metadata := $(if $(GIT_SHA),-DGIT_SHA=$(GIT_SHA)) $(if $(GIT_DATE),-
 misc.o: compile_date := $(COMPILER_DATE)
 
 # The default network is embedded into nnue.o with .incbin (no download needed)
+# nnue_l1=1024 builds the 1024-wide feature transformer variant (default 512); such a binary embeds
+# no net unless one is given with net=<file in src/>, otherwise load it with EvalFile.
 NET_FILE = janggi-fsfhka9x10-g4l075-20261127-0c5c04ef.nnue
+ifneq ($(nnue_l1),)
+CXXFLAGS += -DNNUE_L1=$(nnue_l1)
+ifeq ($(net),)
+CXXFLAGS += -DNNUE_EMBEDDING_OFF
+NET_FILE =
+else
+NET_FILE = $(net)
+endif
+endif
+ifneq ($(NET_FILE),)
 nnue.o: $(NET_FILE)
+CXXFLAGS += '-DNNUE_DEFAULT_NET="$(NET_FILE)"'
+endif
 CXXFLAGS += -DNNUE_EMBED_DIR=$(CURDIR)
 
 ifeq ($(ANALYZE_ONLY),yes)

@@ -49,7 +49,7 @@
     #endif
     #define NNUE_STR2(x) #x
     #define NNUE_STR(x) NNUE_STR2(x)
-    #define NNUE_EMBED_FILE NNUE_STR(NNUE_EMBED_DIR) "/janggi-fsfhka9x10-g4l075-20261127-0c5c04ef.nnue"
+    #define NNUE_EMBED_FILE NNUE_STR(NNUE_EMBED_DIR) "/" NNUE_DEFAULT_NET
 
     #if defined(__APPLE__)
         #define NNUE_SYM(x) "_" #x
@@ -85,9 +85,25 @@ bool use = true;
 namespace {
 
 constexpr u32 FileVersion = 0x7AF32F20;
-constexpr u32 FileHash    = 0x3C103E72;
-constexpr u32 FtHash      = 0x5F2348B8;
-constexpr u32 StackHash   = 0x633376CA;
+// The hashes depend on the FT width (as in Stockfish's get_hash_value chain):
+// FT hash = feature set hash ^ (2 * L1); stack hash = chain over InputSlice(2 * L1) -> fc0(16) ->
+// ClippedReLU -> fc1(32) -> ClippedReLU -> fc2(1); file hash = FT hash ^ stack hash.
+// For L1 = 512: FT 5F2348B8, stack 633376CA, file 3C103E72.
+constexpr u32 FtHashFor(int l1) { return 0x5F234CB8u ^ u32(2 * l1); }
+constexpr u32 StackHashFor(int l1) {
+    auto aff   = [](u32 prev, u32 out) { return (0xCC03DAE4u + out) ^ (prev >> 1) ^ (prev << 31); };
+    auto crelu = [](u32 prev) { return 0x538D24C7u + prev; };
+    u32  h     = 0xEC42E90Du ^ u32(2 * l1);
+    h          = crelu(aff(h, 16));
+    h          = crelu(aff(h, 32));
+    return aff(h, 1);
+}
+constexpr u32 FtHash    = FtHashFor(FtHalfDims);
+constexpr u32 StackHash = StackHashFor(FtHalfDims);
+constexpr u32 FileHash  = FtHash ^ StackHash;
+static_assert(FtHashFor(512) == 0x5F2348B8 && StackHashFor(512) == 0x633376CA
+              && (FtHashFor(512) ^ StackHashFor(512)) == 0x3C103E72);
+static_assert(FtHalfDims % 64 == 0, "FT width must be a multiple of 64 (SIMD blocks)");
 
 constexpr int KingBuckets = 9;
 constexpr int PlaneSize   = 13 * SQUARE_NB;  // 1170 features per king bucket
@@ -545,7 +561,7 @@ inline void fc1(const Stack& L, const u8* h, i32* out) {
 
 #endif
 
-// Clipped ReLU feature transformer output: [side to move, opponent], 2 * 512 bytes
+// Clipped ReLU feature transformer output: [side to move, opponent], 2 * FtHalfDims bytes
 inline void transform(const Accumulator& a, Color stm, u8* x) {
     for (int p = 0; p < 2; ++p)
     {
@@ -626,16 +642,21 @@ bool parse(const u8* data, usize size, Network& n, std::string& err) {
     u32    version = 0, hash = 0, descLen = 0, ftHash = 0;
 
     if (!r.u32v(version) || !r.u32v(hash) || !r.u32v(descLen) || version != FileVersion
-        || hash != FileHash || descLen > 4096 || usize(r.end - r.p) < descLen)
+        || descLen > 4096 || usize(r.end - r.p) < descLen)
     {
         err = "unsupported header (expected a Fairy-Stockfish Janggi net, version 7AF32F20)";
         return false;
     }
     r.p += descLen;
 
-    if (!r.u32v(ftHash) || ftHash != FtHash)
+    if (!r.u32v(ftHash) || ftHash != FtHash || hash != FileHash)
     {
-        err = "feature set mismatch (not the Janggi HalfKAv2 net)";
+        err = "feature set mismatch (not the Janggi HalfKAv2 net";
+        for (int l1 : {512, 1024})
+            if (ftHash == FtHashFor(l1))
+                err += ", but it has FT width " + std::to_string(l1) + "; this binary is built for "
+                     + std::to_string(FtHalfDims) + " (make nnue_l1=" + std::to_string(l1) + ")";
+        err += ")";
         return false;
     }
 

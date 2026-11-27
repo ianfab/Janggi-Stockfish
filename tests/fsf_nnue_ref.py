@@ -8,12 +8,12 @@ Library:
   net = load_net(path); evaluate(net, fen, adjusted=False) -> dict
 Written to mirror src/nnue/*.cpp of Fairy-Stockfish exactly (integer arithmetic).
 """
-import struct, sys
+import os, struct, sys
 import numpy as np
 
 VERSION = 0x7AF32F20
 NFILES, NRANKS, NSQ = 9, 10, 90
-HALF = 512                 # TransformedFeatureDimensions
+HALF = int(os.environ.get('NNUE_L1', 512))   # TransformedFeatureDimensions (512 default; NNUE_L1=1024 for the wide net)
 PSQT_BUCKETS = LAYER_STACKS = 8
 KING_SQUARES = 9           # palace squares
 PIECE_IDX = 13 * NSQ       # 2*6 non-king piece kinds + 1 king kind, times 90 squares

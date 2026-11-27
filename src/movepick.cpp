@@ -215,6 +215,10 @@ ExtMove* MovePicker::generate_and_score() {
     const auto* lph =
       Type == QUIETS && ply < LOW_PLY_HISTORY_SIZE ? &(*lowPlyHistory)[ply] : nullptr;
 
+    Bitboard checkDirect[PIECE_TYPE_NB] = {}, checkBlockFrom = 0, checkDangerTo = 0;
+    if constexpr (Type == QUIETS)
+        pos.check_masks(checkDirect, checkBlockFrom, checkDangerTo);
+
     ExtMove* it = cur;
     for (auto move : ml)
     {
@@ -253,7 +257,8 @@ ExtMove* MovePicker::generate_and_score() {
                 value += 8 * (*lph)[m.raw()] / (1 + ply);
 
             // bonus for checks
-            if (pos.gives_check(m) && pos.see_ge(m, -75))
+            if (((checkDirect[pt] & to) || (checkBlockFrom & from) || (checkDangerTo & to))
+                && pos.gives_check(m) && pos.see_ge(m, -75))
                 value += 16384;
 
             m.value = value;

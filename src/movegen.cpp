@@ -30,7 +30,25 @@ namespace {
 
 // Adds the legal moves from 'from' to the targets. The destination squares must
 // be pseudo-legal for the piece, the king safety is verified here.
-inline Move* splat_moves(const Position& pos, Move* moveList, Square from, Bitboard targets) {
+struct LegalityMasks {
+    bool     fast;  // not in check and no bikjang: the masks below are usable
+    Bitboard blockFrom, dangerTo;
+};
+
+inline Move* splat_moves(const Position& pos, const LegalityMasks& lm, Move* moveList, Square from,
+                         Bitboard targets) {
+    if (lm.fast && !(lm.blockFrom & from))
+    {
+        // Only destinations that can become a cannon screen need the full test
+        const Bitboard slow = lm.dangerTo;
+        while (targets)
+        {
+            Move m = Move(from, pop_lsb(targets));
+            if (!(slow & m.to_sq()) || pos.legal_unchecked(m))
+                *moveList++ = m;
+        }
+        return moveList;
+    }
     while (targets)
     {
         Move m = Move(from, pop_lsb(targets));
@@ -64,50 +82,55 @@ Move* generate(const Position& pos, Move* moveList) {
 
     const Bitboard bounded = target & AllSquaresBB;
 
+    LegalityMasks lm{!pos.checkers() && !pos.bikjang(), 0, 0};
+    if (lm.fast)
+        pos.legality_masks(lm.blockFrom, lm.dangerTo);
+    const LegalityMasks none{false, 0, 0};
+
     Bitboard bb = pos.pieces(us, PAWN);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList    = splat_moves(pos, moveList, from, Attacks::pawn_attacks_bb(us, from) & bounded);
+        moveList    = splat_moves(pos, lm, moveList, from, Attacks::pawn_attacks_bb(us, from) & bounded);
     }
 
     bb = pos.pieces(us, KNIGHT);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList    = splat_moves(pos, moveList, from, Attacks::horse_attacks_bb(from, occupied) & bounded);
+        moveList    = splat_moves(pos, lm, moveList, from, Attacks::horse_attacks_bb(from, occupied) & bounded);
     }
 
     bb = pos.pieces(us, BISHOP);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList = splat_moves(pos, moveList, from, Attacks::elephant_attacks_bb(from, occupied) & bounded);
+        moveList = splat_moves(pos, lm, moveList, from, Attacks::elephant_attacks_bb(from, occupied) & bounded);
     }
 
     bb = pos.pieces(us, ROOK);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList    = splat_moves(pos, moveList, from, Attacks::rook_attacks_bb(from, occupied) & bounded);
+        moveList    = splat_moves(pos, lm, moveList, from, Attacks::rook_attacks_bb(from, occupied) & bounded);
     }
 
     bb = pos.pieces(us, CANNON);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList = splat_moves(pos, moveList, from, Attacks::cannon_attacks_bb(from, occupied, cannons) & bounded);
+        moveList = splat_moves(pos, lm, moveList, from, Attacks::cannon_attacks_bb(from, occupied, cannons) & bounded);
     }
 
     bb = pos.pieces(us, ADVISOR);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList    = splat_moves(pos, moveList, from, Attacks::PalaceStepBB[from] & PalaceBB[us] & bounded);
+        moveList    = splat_moves(pos, lm, moveList, from, Attacks::PalaceStepBB[from] & PalaceBB[us] & bounded);
     }
 
     const Square ksq = pos.king_square(us);
-    moveList         = splat_moves(pos, moveList, ksq, Attacks::PalaceStepBB[ksq] & PalaceBB[us] & bounded);
+    moveList         = splat_moves(pos, none, moveList, ksq, Attacks::PalaceStepBB[ksq] & PalaceBB[us] & bounded);
 
     // The pass is encoded as a king move to its own square
     if (Type != CAPTURES)

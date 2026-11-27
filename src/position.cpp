@@ -265,6 +265,7 @@ void Position::set_state() const {
     st->dirtyPiece.remove_sq          = SQ_NONE;
     st->acc.computed[WHITE] = st->acc.computed[BLACK] = false;
     st->threats[ALL_PIECES]           = 0;
+    st->dangerValid                   = 0;
 
     for (Bitboard b = pieces(); b;)
     {
@@ -404,6 +405,84 @@ Bitboard Position::attackers_to(Square s, Bitboard occupied, Color c, Bitboard c
     return b;
 }
 
+// Per-position data for the king of colour c, used to skip the full attack scan when
+// testing legality (c to move) and check (the other side to move). Both sets only
+// matter while no enemy piece attacks the king now.
+//  blockFrom: pieces whose departure can expose the king: the first two pieces on every
+//             line (rook lines and palace diagonals) that holds an enemy rook or cannon
+//             (one blocker for a rook, one screen out of two for a cannon), and the leg
+//             squares of enemy horses/elephants that could reach the king.
+//  dangerTo:  quiet squares where a new piece can become a cannon screen: the line
+//             segments up to the farthest enemy cannon (landing on a rook line, or on
+//             a leg, can only block).
+// A move whose origin is not in blockFrom and whose destination is not in dangerTo
+// leaves the set of attackers of the king unchanged. Computed lazily, once per position.
+void Position::compute_king_danger(Color c) const {
+
+    const Square   ks   = king_square(c);
+    const Color    e    = ~c;
+    const Bitboard occ  = pieces();
+    const Bitboard sl   = pieces(e, ROOK, CANNON);
+    const Bitboard cn   = pieces(e, CANNON);
+    Bitboard       from = 0, to = 0;
+
+    if (Attacks::RookPseudoBB[ks] & sl)
+    {
+        auto ray = [&](auto dirTag) {
+            constexpr int D   = decltype(dirTag)::value;
+            Bitboard      r   = Attacks::RayBB[D][ks];
+            Bitboard      hit = r & sl;
+            if (hit)
+            {
+                Bitboard o  = r & occ;
+                Square   p1 = Attacks::first_blocker<D>(o);
+                from |= p1;
+                o ^= square_bb(p1);
+                if (o)
+                    from |= Attacks::first_blocker<D>(o);
+                if (Bitboard ch = r & cn)
+                {
+                    Square far = D < 2 ? msb(ch) : lsb(ch);
+                    to |= r ^ Attacks::RayBB[D][far];
+                }
+            }
+        };
+        ray(std::integral_constant<int, Attacks::DIR_N>{});
+        ray(std::integral_constant<int, Attacks::DIR_E>{});
+        ray(std::integral_constant<int, Attacks::DIR_S>{});
+        ray(std::integral_constant<int, Attacks::DIR_W>{});
+
+        if (DiagNodesBB & ks)
+            for (int k = 0; k < 4; ++k)
+            {
+                Square p0 = Attacks::DiagPath[ks][k][0], p1 = Attacks::DiagPath[ks][k][1];
+                if (p0 == SQ_NONE)
+                    continue;
+                Bitboard path = square_bb(p0) | (p1 != SQ_NONE ? square_bb(p1) : Bitboard(0));
+                if (sl & path)
+                    from |= path;
+                if (cn & path)
+                    to |= path;
+            }
+    }
+
+    Bitboard h = Attacks::LeaperFromBB[0][ks] & pieces(e, KNIGHT);
+    while (h)
+        from |= Attacks::LeapLeg1[0][pop_lsb(h)][ks];
+
+    Bitboard el = Attacks::LeaperFromBB[1][ks] & pieces(e, BISHOP);
+    while (el)
+    {
+        Square f = pop_lsb(el);
+        from |= Attacks::LeapLeg1[1][f][ks];
+        from |= Attacks::LeapLeg2[1][f][ks];
+    }
+
+    st->blockFrom[c] = from;
+    st->dangerTo[c]  = to;
+    st->dangerValid |= 1 << c;
+}
+
 void Position::compute_threats() const {
 
     Bitboard occ            = pieces() ^ king_square(sideToMove);
@@ -433,7 +512,7 @@ bool Position::legal_unchecked(Move m) const {
     // Fast path: not in check, no confrontation, and the move touches no square
     // that can influence attacks on our king
     if (!st->checkersBB && !st->bikjang && pt != KING
-        && !(Attacks::KingZoneBB[ksq] & (square_bb(from) | square_bb(to))))
+        && !king_may_change(us, from, to))
         return true;
 
     const Bitboard occupied = (pieces() ^ from) | to;
@@ -500,17 +579,11 @@ bool Position::gives_check(Move m) const {
     if (from == to)
         return false;
 
-    const Square   ksq      = king_square(~us);
-    const Bitboard occupied = (pieces() ^ from) | to;
-    const Piece    pc       = piece_on(from);
-    const PieceType pt      = type_of(pc);
-    Bitboard       cannons  = pieces(CANNON);
-    if (pt == CANNON)
-        cannons = (cannons ^ from) | to;
-    else
-        cannons &= ~square_bb(to);
+    const Square    ksq = king_square(~us);
+    const PieceType pt  = type_of(piece_on(from));
 
-    // Direct check
+    // Direct check. Every test is first filtered by a static table: only squares on
+    // the king's lines (cannon, rook) or leaper squares can give check from 'to'.
     switch (pt)
     {
     case PAWN :
@@ -518,30 +591,41 @@ bool Position::gives_check(Move m) const {
             return true;
         break;
     case CANNON :
-        if (Attacks::cannon_attacks_bb(to, occupied, cannons) & ksq)
-            return true;
+        if (Attacks::RookPseudoBB[ksq] & to)
+        {
+            const Bitboard occupied = (pieces() ^ from) | to;
+            if (Attacks::cannon_attacks_bb(to, occupied, (pieces(CANNON) ^ from) | to) & ksq)
+                return true;
+        }
         break;
     case KNIGHT :
     case BISHOP :
-        if (Attacks::leaper_path_clear(pt, to, ksq, occupied)
-            && (Attacks::LeaperFromBB[pt == BISHOP][ksq] & to))
+        if ((Attacks::LeaperFromBB[pt == BISHOP][ksq] & to)
+            && Attacks::leaper_path_clear(pt, to, ksq, (pieces() ^ from) | to))
             return true;
         break;
-    default :
-        if (pt == KING || pt == ADVISOR)
-        {
-            if ((Attacks::PalaceStepBB[to] & ksq) && (PalaceBB[us] & ksq))
-                return true;
-        }
-        else if (Attacks::rook_attacks_bb(to, occupied) & ksq)
+    case KING :
+    case ADVISOR :
+        if ((Attacks::PalaceStepBB[to] & ksq) && (PalaceBB[us] & ksq))
+            return true;
+        break;
+    default :  // ROOK
+        if ((Attacks::RookPseudoBB[ksq] & to)
+            && (Attacks::rook_attacks_bb(to, (pieces() ^ from) | to) & ksq))
             return true;
     }
 
     // Discovered check needs a change on a square that influences attacks on the king
-    if (!(Attacks::KingZoneBB[ksq] & (square_bb(from) | square_bb(to))))
+    if (!king_may_change(~us, from, to))
         return false;
 
     // Discovered check (or a check by another piece changed by the new occupancy)
+    const Bitboard occupied = (pieces() ^ from) | to;
+    Bitboard       cannons  = pieces(CANNON);
+    if (pt == CANNON)
+        cannons = (cannons ^ from) | to;
+    else
+        cannons &= ~square_bb(to);
     return bool(attackers_to(ksq, occupied, us, cannons) & ~square_bb(from));
 }
 
@@ -635,6 +719,7 @@ void Position::do_move(Move m, bool givesCheck) {
     assert(givesCheck == bool(st->checkersBB));
 
     st->threats[ALL_PIECES] = 0;
+    st->dangerValid         = 0;
     st->bikjang             = GameRules.bikjang && kings_facing(pieces());
 
     // Calculate the repetition info. It is the ply distance from the previous
@@ -705,6 +790,7 @@ void Position::do_null_move() {
     st->repWindow     = 0;
     st->pliesFromNull = previousSt->pliesFromNull + 1;
     st->threats[ALL_PIECES] = 0;
+    st->dangerValid         = 0;
     ++st->rule50;
 
     sideToMove = ~sideToMove;

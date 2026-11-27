@@ -71,6 +71,9 @@ struct alignas(64) StateInfo {
     Move       move;     // the move that led to this position
     Bitboard   checkersBB;
     Bitboard   threats[PIECE_TYPE_NB];
+    Bitboard   blockFrom[COLOR_NB];   // lazily computed, see Position::compute_king_danger()
+    Bitboard   dangerTo[COLOR_NB];
+    u8         dangerValid;           // bit c set: kingDanger[c] is up to date
     Piece      capturedPiece;
     int        repetition;
     bool       bikjang;  // the two kings face each other on an open file
@@ -187,10 +190,46 @@ class Position {
     StateInfo* state(int n = 0) const { return prev_state(n); }
     Eval::NNUE::RefreshCache& refresh_cache() const { return refreshCache; }
 
+    // For ordering: masks that bound the quiet moves that can give check. A move
+    // from -> to of a piece of type pt can only give check if to is in direct[pt],
+    // or from is in blockFrom, or to is in dangerTo (all supersets of the exact test).
+    void check_masks(Bitboard direct[PIECE_TYPE_NB], Bitboard& blockFrom, Bitboard& dangerTo) const {
+        const Color    us   = sideToMove;
+        const Square   ksq  = king_square(~us);
+        if (!(st->dangerValid & (1 << ~us)))
+            compute_king_danger(~us);
+        blockFrom = st->blockFrom[~us];
+        dangerTo  = st->dangerTo[~us];
+        direct[PAWN]    = Attacks::PawnAttackersBB[us][ksq];
+        direct[KNIGHT]  = Attacks::LeaperFromBB[0][ksq];
+        direct[BISHOP]  = Attacks::LeaperFromBB[1][ksq];
+        direct[ROOK]    = direct[CANNON] = Attacks::RookPseudoBB[ksq];
+        direct[KING]    = direct[ADVISOR] = Attacks::PalaceStepBB[ksq];
+    }
+
    private:
     // Initialization helpers (used while setting up a position)
     void set_state() const;
     void compute_threats() const;
+    // Can the move from -> to change the attackers of the king of colour c?
+    bool king_may_change(Color c, Square from, Square to) const {
+        if (!(st->dangerValid & (1 << c)))
+            compute_king_danger(c);
+        return (st->blockFrom[c] & from) || (st->dangerTo[c] & to);
+    }
+    void compute_king_danger(Color c) const;
+
+   public:
+    // For move generation: if no check and no bikjang, a non-king move from a square
+    // outside blockFrom to a square outside dangerTo is legal without further tests.
+    void legality_masks(Bitboard& blockFrom, Bitboard& dangerTo) const {
+        if (!(st->dangerValid & (1 << sideToMove)))
+            compute_king_danger(sideToMove);
+        blockFrom = st->blockFrom[sideToMove];
+        dangerTo  = st->dangerTo[sideToMove];
+    }
+
+   private:
     bool kings_facing(Bitboard occupied) const;
 
     // Other helpers

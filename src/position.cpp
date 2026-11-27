@@ -855,10 +855,8 @@ bool Position::see_ge(Move m, int threshold) const {
         stm = ~stm;
 
         const Bitboard cannons = pieces(CANNON) & occupied;
-        Bitboard attackers = (attackers_to(to, occupied, WHITE, cannons) | attackers_to(to, occupied, BLACK, cannons))
-                           & occupied;
-
-        Bitboard stmAttackers = attackers & pieces(stm);
+        // Only the side to move of the exchange can capture: scan attackers of that colour only
+        Bitboard stmAttackers = attackers_to(to, occupied, stm, cannons) & occupied;
 
         // A cannon cannot capture a cannon
         if (onTo == CANNON)

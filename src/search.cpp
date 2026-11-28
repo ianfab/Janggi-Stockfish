@@ -1317,6 +1317,10 @@ moves_loop:  // When in check, search starts here
         if (seekMate && r > 0)
             r += (givesCheck ? -r : r) / 4;
 
+        // Janggi: checking moves are reduced less
+        if (givesCheck && r > 0)
+            r -= 1024;
+
         // Apply the computed LMR
         if (depth >= 2 && moveCount > 1)
         {

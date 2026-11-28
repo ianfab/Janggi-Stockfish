@@ -1321,6 +1321,21 @@ moves_loop:  // When in check, search starts here
         if (givesCheck && r > 0)
             r -= 1024;
 
+        // Janggi: quiet moves attacking the squares next to the enemy king (inside the palace)
+        // are reduced less
+        if (!capture && !givesCheck && r > 0 && type_of(movedPiece) != KING)
+        {
+            const Square ksq = pos.king_square(pos.side_to_move());
+            Bitboard     zone = Attacks::PalaceStepBB[ksq] & AnyPalaceBB;
+            const Square to   = move.to_sq();
+            const PieceType pt = type_of(movedPiece);
+            Bitboard     atk  = pt == PAWN   ? Attacks::pawn_attacks_bb(us, to)
+                              : pt == CANNON ? Attacks::cannon_attacks_bb(to, pos.pieces(), pos.pieces(CANNON))
+                                             : Attacks::attacks_bb(pt, to, pos.pieces());
+            if (atk & zone)
+                r -= 512;
+        }
+
         // Apply the computed LMR
         if (depth >= 2 && moveCount > 1)
         {

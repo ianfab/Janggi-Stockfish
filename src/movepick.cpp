@@ -245,7 +245,7 @@ ExtMove* MovePicker::generate_and_score() {
             value += 2 * (*ch0)[pc][to];
             value += 2 * (*ch1)[pc][to];
             value += (*ch2)[pc][to];
-            value += (*ch3)[pc][to];
+            value += 2 * (*ch3)[pc][to];
             value += (*ch5)[pc][to];
 
             // penalty for moving to a square threatened by a lesser piece

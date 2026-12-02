@@ -219,23 +219,65 @@ u32 generation = 0;  // identifies the loaded network, for the refresh caches
 
 constexpr int Block = 64;  // int16 values processed in registers at a time
 
-// acc = in + sum(add rows) - sum(sub rows), also for the PSQT part
-void apply(i16* out, const i16* in, const i16* const* add, int na, const i16* const* sub, int ns) {
-    for (int j0 = 0; j0 < FtHalfDims; j0 += Block)
+// out = in + sum(add rows) - sum(sub rows) over one half accumulator. Register tiled (as FSF's
+// feature transformer): a tile is loaded once, all rows are applied in registers, then stored.
+// 'out2' (optional) receives a second copy of the result. 'out' may alias 'in'. 16-bit wrap-around
+// arithmetic, so the result does not depend on the order or direction of the updates.
+#if defined(USE_AVX512)
+using vec_t = __m512i;
+    #define VEC_LOAD(p) _mm512_load_si512(p)
+    #define VEC_STORE(p, v) _mm512_store_si512(p, v)
+    #define VEC_ADD(a, b) _mm512_add_epi16(a, b)
+    #define VEC_SUB(a, b) _mm512_sub_epi16(a, b)
+#elif defined(USE_AVX2)
+using vec_t = __m256i;
+    #define VEC_LOAD(p) _mm256_load_si256(reinterpret_cast<const __m256i*>(p))
+    #define VEC_STORE(p, v) _mm256_store_si256(reinterpret_cast<__m256i*>(p), v)
+    #define VEC_ADD(a, b) _mm256_add_epi16(a, b)
+    #define VEC_SUB(a, b) _mm256_sub_epi16(a, b)
+#endif
+
+#if defined(USE_AVX512) || defined(USE_AVX2)
+constexpr int VecLanes = sizeof(vec_t) / sizeof(i16);
+constexpr int TileRegs = 8;
+static_assert(FtHalfDims % (TileRegs * VecLanes) == 0);
+
+inline void apply(i16* out, i16* out2, const i16* in, const i16* const* add, int na,
+                  const i16* const* sub, int ns) {
+    for (int j0 = 0; j0 < FtHalfDims; j0 += TileRegs * VecLanes)
     {
-        i16 t[Block];
-        for (int j = 0; j < Block; ++j)
-            t[j] = in[j0 + j];
+        vec_t t[TileRegs];
+        for (int r = 0; r < TileRegs; ++r)
+            t[r] = VEC_LOAD(in + j0 + r * VecLanes);
         for (int k = 0; k < na; ++k)
-            for (int j = 0; j < Block; ++j)
-                t[j] = i16(t[j] + add[k][j0 + j]);
+            for (int r = 0; r < TileRegs; ++r)
+                t[r] = VEC_ADD(t[r], VEC_LOAD(add[k] + j0 + r * VecLanes));
         for (int k = 0; k < ns; ++k)
-            for (int j = 0; j < Block; ++j)
-                t[j] = i16(t[j] - sub[k][j0 + j]);
-        for (int j = 0; j < Block; ++j)
-            out[j0 + j] = t[j];
+            for (int r = 0; r < TileRegs; ++r)
+                t[r] = VEC_SUB(t[r], VEC_LOAD(sub[k] + j0 + r * VecLanes));
+        for (int r = 0; r < TileRegs; ++r)
+            VEC_STORE(out + j0 + r * VecLanes, t[r]);
+        if (out2)
+            for (int r = 0; r < TileRegs; ++r)
+                VEC_STORE(out2 + j0 + r * VecLanes, t[r]);
     }
 }
+#else
+inline void apply(i16* out, i16* out2, const i16* in, const i16* const* add, int na,
+                  const i16* const* sub, int ns) {
+    for (int j = 0; j < FtHalfDims; ++j)
+    {
+        i16 t = in[j];
+        for (int k = 0; k < na; ++k)
+            t = i16(t + add[k][j]);
+        for (int k = 0; k < ns; ++k)
+            t = i16(t - sub[k][j]);
+        out[j] = t;
+        if (out2)
+            out2[j] = t;
+    }
+}
+#endif
 
 void refresh(const Position& pos, Accumulator& a, Color persp, int kb) {
 
@@ -288,7 +330,7 @@ void refresh(const Position& pos, Accumulator& a, Color persp, int kb) {
     // the cached board holds at most 32 pieces, as does the current one
     assert(na <= 32 + 2 && ns <= 32 + 2);
 
-    apply(e.acc, e.acc, addRows, na, subRows, ns);
+    apply(e.acc, a.acc[persp], e.acc, addRows, na, subRows, ns);
     for (int k = 0; k < na; ++k)
         for (int b = 0; b < PsqtBuckets; ++b)
             e.psqt[b] += addPs[k][b];
@@ -297,7 +339,6 @@ void refresh(const Position& pos, Accumulator& a, Color persp, int kb) {
             e.psqt[b] -= subPs[k][b];
     std::memcpy(e.board, cur, sizeof(e.board));
 
-    std::memcpy(a.acc[persp], e.acc, sizeof(e.acc));
     std::memcpy(a.psqt[persp], e.psqt, sizeof(e.psqt));
     a.computed[persp] = true;
 }
@@ -309,49 +350,56 @@ inline bool moves_general(const StateInfo* s, Color persp) {
     return !s->pass && s->dirtyPiece.pc == make_piece(persp, KING);
 }
 
-// Incremental update: 'to' is the child state of 'from'
-void step(const StateInfo* from, StateInfo* to, Color persp, int kb) {
+// Applies (Forward) or undoes (!Forward) the move recorded in 'moved' on the accumulator 'fa' of one
+// perspective, writing 'ta'. Forward: fa belongs to the parent of 'moved', ta to 'moved' itself.
+// Backward: fa belongs to 'moved', ta to its parent.
+template<bool Forward>
+void step(const StateInfo* moved, const Accumulator& fa, Accumulator& ta, Color persp, int kb) {
 
-    const Accumulator& fa = from->acc;
-    Accumulator&       ta = to->acc;
-    i16* __restrict out   = ta.acc[persp];
-    const i16* __restrict in = fa.acc[persp];
-
-    if (no_change(to))
+    if (no_change(moved))
     {
-        std::memcpy(out, in, sizeof(ta.acc[persp]));
+        std::memcpy(ta.acc[persp], fa.acc[persp], sizeof(ta.acc[persp]));
         std::memcpy(ta.psqt[persp], fa.psqt[persp], sizeof(ta.psqt[persp]));
         ta.computed[persp] = true;
         return;
     }
 
-    const DirtyPiece& d   = to->dirtyPiece;
-    const int         add = feature(persp, d.pc, d.to, kb);
-    const int         sub = feature(persp, d.pc, d.from, kb);
-    const i16*        wa  = ft_row(add);
-    const i16*        ws  = ft_row(sub);
-    const i32*        pa  = psqt_row(add);
-    const i32*        pb  = psqt_row(sub);
-    i32*              po  = ta.psqt[persp];
-    const i32*        pi  = fa.psqt[persp];
+    const DirtyPiece& d = moved->dirtyPiece;
+    const int         fadd = feature(persp, d.pc, d.to, kb);
+    const int         fsub = feature(persp, d.pc, d.from, kb);
+    // rows to add / subtract to get from fa to ta
+    const int  ia = Forward ? fadd : fsub, is = Forward ? fsub : fadd;
+    const i16* addRows[2] = {ft_row(ia), nullptr};
+    const i16* subRows[2] = {ft_row(is), nullptr};
+    const i32* pa         = psqt_row(ia);
+    const i32* ps         = psqt_row(is);
+    i32*       po         = ta.psqt[persp];
+    const i32* pi         = fa.psqt[persp];
+    int        na = 1, ns = 1;
 
     if (d.remove_sq != SQ_NONE)
     {
-        const int  rem = feature(persp, d.remove_pc, d.remove_sq, kb);
-        const i16* wr  = ft_row(rem);
-        const i32* pr  = psqt_row(rem);
-        for (int j = 0; j < FtHalfDims; ++j)
-            out[j] = i16(in[j] + wa[j] - ws[j] - wr[j]);
-        for (int b = 0; b < PsqtBuckets; ++b)
-            po[b] = pi[b] + pa[b] - pb[b] - pr[b];
+        const int rem = feature(persp, d.remove_pc, d.remove_sq, kb);
+        const i16* wr = ft_row(rem);
+        const i32* pr = psqt_row(rem);
+        if (Forward)
+        {
+            subRows[ns++] = wr;
+            for (int b = 0; b < PsqtBuckets; ++b)
+                po[b] = pi[b] + pa[b] - ps[b] - pr[b];
+        }
+        else
+        {
+            addRows[na++] = wr;
+            for (int b = 0; b < PsqtBuckets; ++b)
+                po[b] = pi[b] + pa[b] + pr[b] - ps[b];
+        }
     }
     else
-    {
-        for (int j = 0; j < FtHalfDims; ++j)
-            out[j] = i16(in[j] + wa[j] - ws[j]);
         for (int b = 0; b < PsqtBuckets; ++b)
-            po[b] = pi[b] + pa[b] - pb[b];
-    }
+            po[b] = pi[b] + pa[b] - ps[b];
+
+    apply(ta.acc[persp], nullptr, fa.acc[persp], addRows, na, subRows, ns);
     ta.computed[persp] = true;
 }
 
@@ -372,7 +420,18 @@ void update_accumulator(const Position& pos, Color persp) {
     {
         if (s->acc.computed[persp])
             break;
-        if (s->noPrev || moves_general(s, persp) || n >= MaxWalkBack)
+        if (s->noPrev || moves_general(s, persp))
+        {
+            // Refresh the newest state (Finny cache), then fill the states in between backwards,
+            // as Fairy-Stockfish does, so that siblings/later evaluations below this state can use
+            // them instead of refreshing again. State n itself is the one the general moved to
+            // (or the root), its features are those of the current board with the later moves undone.
+            refresh(pos, cur->acc, persp, kb);
+            for (int i = 0; i < n; ++i)
+                step<false>(pos.state(i), pos.state(i)->acc, pos.state(i + 1)->acc, persp, kb);
+            return;
+        }
+        if (n >= MaxWalkBack)
         {
             refresh(pos, cur->acc, persp, kb);
             return;
@@ -380,7 +439,7 @@ void update_accumulator(const Position& pos, Color persp) {
     }
 
     for (int i = n - 1; i >= 0; --i)
-        step(pos.state(i + 1), pos.state(i), persp, kb);
+        step<true>(pos.state(i), pos.state(i + 1)->acc, pos.state(i)->acc, persp, kb);
 }
 
 // ---- Network propagation -------------------------------------------------------------
@@ -789,6 +848,28 @@ Value evaluate(const Position& pos, bool adjusted) {
     update_accumulator(pos, WHITE);
     update_accumulator(pos, BLACK);
 
+#ifdef NNUE_VERIFY
+    for (Color pc : {WHITE, BLACK})
+    {
+        const int kb = T.kingBucket[pc][pos.king_square(pc)];
+        alignas(64) i16 ref[FtHalfDims];
+        i32 rp[PsqtBuckets] = {};
+        std::memcpy(ref, net->ftBias, sizeof(ref));
+        for (Square s = SQ_A1; s <= SQ_I10; ++s)
+        {
+            Piece p = pos.piece_on(s);
+            if (p == NO_PIECE) continue;
+            int idx = feature(pc, p, s, kb);
+            for (int j = 0; j < FtHalfDims; ++j) ref[j] = i16(ref[j] + ft_row(idx)[j]);
+            for (int j = 0; j < PsqtBuckets; ++j) rp[j] += psqt_row(idx)[j];
+        }
+        if (std::memcmp(ref, pos.state()->acc.acc[pc], sizeof(ref)) || std::memcmp(rp, pos.state()->acc.psqt[pc], sizeof(rp)))
+        {
+            std::cerr << "NNUE VERIFY MISMATCH" << std::endl;
+            std::abort();
+        }
+    }
+#endif
     const Accumulator& a   = pos.state()->acc;
     const Color        stm = pos.side_to_move();
     const int          b   = bucket_of(pos);

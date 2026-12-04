@@ -940,8 +940,6 @@ Value Search::Worker::search(
     {
         int evalDiff = std::clamp(-int((ss - 1)->staticEval + ss->staticEval), -189, 194) + 60;
         mainHistory[~us][((ss - 1)->currentMove).raw()] << evalDiff * 11;
-        if (!ttHit && type_of(pos.piece_on(prevSq)) != PAWN)
-            sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << evalDiff * 13;
     }
 
     // Step 8. Razoring
@@ -1159,8 +1157,7 @@ moves_loop:  // When in check, search starts here
             else if (!ss->followPV || !PvNode)
             {
                 int history = (*contHist[0])[movedPiece][move.to_sq()]
-                            + (*contHist[1])[movedPiece][move.to_sq()]
-                            + sharedHistory.pawn_entry(pos)[movedPiece][move.to_sq()];
+                            + (*contHist[1])[movedPiece][move.to_sq()];
 
                 // Continuation history based pruning
                 if (history < -4136 * depth)
@@ -1568,9 +1565,6 @@ moves_loop:  // When in check, search starts here
                                       scaledBonus * 263 / 16384);
 
         mainHistory[~us][((ss - 1)->currentMove).raw()] << scaledBonus * 215 / 32768;
-
-        if (type_of(pos.piece_on(prevSq)) != PAWN)
-            sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << scaledBonus * 324 / 8192;
     }
 
     // Bonus for the prior capture that caused the fail low
@@ -1985,9 +1979,6 @@ void update_quiet_histories(
         workerThread.lowPlyHistory[ss->ply][move.raw()] << bonus * 712 / 1024;
 
     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 750 / 1024);
-
-    workerThread.sharedHistory.pawn_entry(pos)[pos.moved_piece(move)][move.to_sq()]
-      << bonus * (bonus > -4 ? 1104 : 459) / 1024;
 }
 }
 

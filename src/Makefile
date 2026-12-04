@@ -1405,14 +1405,14 @@ misc.o: compile_date := $(COMPILER_DATE)
 # The default network is embedded into nnue.o with .incbin (no download needed)
 # nnue_l1=1024 builds the 1024-wide feature transformer variant (default 512); such a binary embeds
 # no net unless one is given with net=<file in src/>, otherwise load it with EvalFile.
-NET_FILE = janggi-fsfhka9x10-g6l075-20261127-5493f001.nnue
+NET_FILE = janggi-fsfhka9x10-cb1l075-20261204-92080cdc.nnue
 ifneq ($(nnue_l1),)
 CXXFLAGS += -DNNUE_L1=$(nnue_l1)
 ifeq ($(net),)
 CXXFLAGS += -DNNUE_EMBEDDING_OFF
 NET_FILE =
 else
-NET_FILE = $(net)
+NET_FILE = janggi-fsfhka9x10-cb1l075-20261204-92080cdc.nnue
 endif
 endif
 ifneq ($(NET_FILE),)

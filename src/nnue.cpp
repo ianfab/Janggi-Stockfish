@@ -667,10 +667,11 @@ inline int propagate(const Network& n, int bucket, const u8* x) {
     return sum;
 }
 
-// Layer-stack / PSQT bucket. Default: 8 material buckets by piece count. With -DNNUE_COUNT_BUCKETS: 4 material
-// buckets x 2 (the side to move wins the material count right now, komi included), for nets trained that way.
+// Layer-stack / PSQT bucket: 4 material buckets x 2 (the side to move wins the material count right now, komi
+// included), for nets trained that way (cb1l075 and later). -DNNUE_OLD_BUCKETS restores the 8 pure material buckets
+// that nets up to g6l075 were trained with.
 inline int bucket_of(const Position& pos) {
-#ifdef NNUE_COUNT_BUCKETS
+#ifndef NNUE_OLD_BUCKETS
     const int material = std::min((popcount(pos.pieces()) - 1) * 4 / MaxPieces, 3);
     return material + 4 * (pos.material_counting_result() > 0);
 #else

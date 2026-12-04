@@ -667,8 +667,15 @@ inline int propagate(const Network& n, int bucket, const u8* x) {
     return sum;
 }
 
+// Layer-stack / PSQT bucket. Default: 8 material buckets by piece count. With -DNNUE_COUNT_BUCKETS: 4 material
+// buckets x 2 (the side to move wins the material count right now, komi included), for nets trained that way.
 inline int bucket_of(const Position& pos) {
+#ifdef NNUE_COUNT_BUCKETS
+    const int material = std::min((popcount(pos.pieces()) - 1) * 4 / MaxPieces, 3);
+    return material + 4 * (pos.material_counting_result() > 0);
+#else
     return std::min((popcount(pos.pieces()) - 1) * 8 / MaxPieces, 7);
+#endif
 }
 
 // psqt part for bucket b (C-style truncating division, as in FSF)

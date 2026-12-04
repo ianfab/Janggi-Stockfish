@@ -888,13 +888,8 @@ Value evaluate(const Position& pos, bool adjusted) {
     const int positional = propagate(*net, b, x);
     const int psqt       = psqt_part(a, stm, b);
 
-    int ent = 0;
-    if (adjusted)
-    {
-        // FSF shifts weight towards the positional part when the material is balanced
-        const int diff = std::abs(pos.non_pawn_material(WHITE) - pos.non_pawn_material(BLACK));
-        ent            = diff <= 44 ? 7 : 0;
-    }
+    const int ent = 0;
+    (void) adjusted;
     const int sum = ((128 - ent) * psqt + (128 + ent) * positional) / 128;
     return Value(sum / OutputScale);
 }

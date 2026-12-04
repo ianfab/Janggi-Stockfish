@@ -36,7 +36,7 @@ namespace Eval::NNUE {
 
 // Default network, embedded into the binary (unless built with NNUE_EMBEDDING_OFF)
 #ifndef NNUE_DEFAULT_NET
-    #define NNUE_DEFAULT_NET "janggi-fsfhka9x10-cb1l075-20261204-92080cdc.nnue"
+    #define NNUE_DEFAULT_NET "janggi-fsfhka9x10-j08a-20261204-ae450051.nnue"
 #endif
 constexpr const char* EvalFileDefaultName = NNUE_DEFAULT_NET;
 

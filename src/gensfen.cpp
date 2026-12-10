@@ -151,11 +151,13 @@ void pack_sfen(const Position& pos, u8 out[64]) {
     s.write_one_bit(0);
 
     const int rule50 = pos.rule50_count();
-    s.write_n_bit(rule50 & 63, 6);
+    // janggimodern reaches rule50 = 199 but the record has 7 bits: clamp
+    const int r50 = std::min(rule50, 127);
+    s.write_n_bit(r50 & 63, 6);
     const int fm = 1 + (pos.game_ply() - (pos.side_to_move() == BLACK)) / 2;
     s.write_n_bit(fm & 255, 8);
     s.write_n_bit(fm >> 8, 8);
-    s.write_n_bit(rule50 >> 6, 1);
+    s.write_n_bit(r50 >> 6, 1);
 }
 
 namespace {
@@ -180,6 +182,7 @@ struct Params {
     int         writeMaxPly        = 400;
     double      keepDraws          = 1.0;
     bool        drawByLowScore     = true;
+    bool        noResign           = false;  // play to the result: no eval-limit / draw adjudication (mate scores still end the game)
     bool        filterCaptures     = true;
     bool        filterChecks       = false;
     bool        filterPendingCaps  = false;  // skip positions where the side to move has a winning capture (SEE > 0)
@@ -378,7 +381,7 @@ void Generator::worker(usize id, u64 seed) {
                 end(sgn(v));
             else if (MoveList<ALL>(pos).size() == 0)
                 end(pos.checkers() ? -1 : 0);  // checkmate (there is no stalemate: pass is legal)
-            else if (params.drawByLowScore && int(scoreHist.size()) >= 80)
+            else if (!params.noResign && params.drawByLowScore && int(scoreHist.size()) >= 80)
             {
                 // last 8 scores exactly 0: adjudicate (as variant-nnue-tools), by material counting
                 int n = 0;
@@ -435,7 +438,7 @@ void Generator::worker(usize id, u64 seed) {
             }
 
             // --- adjudication by the eval limit (as variant-nnue-tools)
-            if (std::abs(score) >= params.evalLimit)
+            if (std::abs(score) >= (params.noResign ? 10000 : params.evalLimit))
             {
                 ++resignCount;
                 if ((shouldResign && resignCount >= 4) || std::abs(score) >= 10000)
@@ -587,6 +590,8 @@ void generate_training_data(std::istringstream& is, const OptionsMap& mainOption
             get(p.keepDraws);
         else if (token == "adjudicate_draws_by_score")
             get(p.drawByLowScore);
+        else if (token == "no_resign")
+            get(p.noResign);
         else if (token == "filter_captures")
             get(p.filterCaptures);
         else if (token == "filter_checks")

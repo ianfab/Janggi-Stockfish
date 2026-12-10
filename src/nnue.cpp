@@ -541,27 +541,31 @@ inline int find_nnz(const u8* x, u16* idx) {
 inline void fc0(const Stack& L, const u8* x, i32* out) {
     alignas(64) u16 idx[L0In / 4 + 8];
     int             n = find_nnz(x, idx);
-    const __m256i*  W = reinterpret_cast<const __m256i*>(L.w0);
+    // 64-byte weight rows addressed by byte pointer: keeps the index math (zero-extend, shift) to a minimum
+    const u8* W  = reinterpret_cast<const u8*>(L.w0);
     __m256i a0 = _mm256_load_si256(reinterpret_cast<const __m256i*>(L.b0));
     __m256i a1 = _mm256_load_si256(reinterpret_cast<const __m256i*>(L.b0 + 8));
     __m256i a2 = _mm256_setzero_si256(), a3 = a2;
     int     i = 0;
     for (; i + 2 <= n; i += 2)
     {
-        const int     c0 = idx[i], c1 = idx[i + 1];
+        const usize   c0 = idx[i], c1 = idx[i + 1];
         const __m256i q0 = _mm256_set1_epi32(int(load32(x + 4 * c0)));
         const __m256i q1 = _mm256_set1_epi32(int(load32(x + 4 * c1)));
-        a0               = dpbusd(a0, q0, W[2 * c0]);
-        a1               = dpbusd(a1, q0, W[2 * c0 + 1]);
-        a2               = dpbusd(a2, q1, W[2 * c1]);
-        a3               = dpbusd(a3, q1, W[2 * c1 + 1]);
+        const __m256i* w0 = reinterpret_cast<const __m256i*>(W + 64 * c0);
+        const __m256i* w1 = reinterpret_cast<const __m256i*>(W + 64 * c1);
+        a0               = dpbusd(a0, q0, w0[0]);
+        a1               = dpbusd(a1, q0, w0[1]);
+        a2               = dpbusd(a2, q1, w1[0]);
+        a3               = dpbusd(a3, q1, w1[1]);
     }
     if (i < n)
     {
-        const int     c0 = idx[i];
-        const __m256i q0 = _mm256_set1_epi32(int(load32(x + 4 * c0)));
-        a0               = dpbusd(a0, q0, W[2 * c0]);
-        a1               = dpbusd(a1, q0, W[2 * c0 + 1]);
+        const usize    c0 = idx[i];
+        const __m256i  q0 = _mm256_set1_epi32(int(load32(x + 4 * c0)));
+        const __m256i* w0 = reinterpret_cast<const __m256i*>(W + 64 * c0);
+        a0                = dpbusd(a0, q0, w0[0]);
+        a1                = dpbusd(a1, q0, w0[1]);
     }
     _mm256_store_si256(reinterpret_cast<__m256i*>(out), _mm256_add_epi32(a0, a2));
     _mm256_store_si256(reinterpret_cast<__m256i*>(out + 8), _mm256_add_epi32(a1, a3));

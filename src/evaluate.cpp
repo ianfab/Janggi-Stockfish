@@ -87,7 +87,7 @@ Value evaluate(const Position& pos) {
     {
         // Same output scaling as Fairy-Stockfish: the net is trained in "FSF internal units"
         // (208 == one soldier-ish pawn); scale with the remaining major material.
-        const int scale = 903 + 32 * pos.non_pawn_material() / 1024;
+        const int scale = 722 + 26 * pos.non_pawn_material() / 1024;
         v               = NNUE::evaluate(pos, true) * scale / 1024;
     }
     else

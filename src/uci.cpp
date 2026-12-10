@@ -519,7 +519,7 @@ WinRateParams win_rate_params(const Position&) {
 
     // Placeholder model until the evaluation is calibrated on game results:
     // a soldier is worth 100 internal "centipawns" and the logistic is fairly flat.
-    return {double(PawnValue), 0.75 * PawnValue};
+    return {double(PawnValue) * 0.80, 0.75 * PawnValue * 0.80};
 }
 
 // The win rate model is 1 / (1 + exp((a - eval) / b)), where a = p_a(material) and b = p_b(material).

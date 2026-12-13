@@ -149,7 +149,7 @@ class Position {
     void do_move(Move m);
     void do_move(Move m, bool givesCheck);
     void undo_move(Move m);
-    void do_null_move();
+    void do_null_move(bool realPass = true);
     void undo_null_move();
 
     // Static Exchange Evaluation

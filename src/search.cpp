@@ -683,8 +683,8 @@ void Search::Worker::do_move(
     ss.continuationCorrectionHistory = &continuationCorrectionHistory[pc][to];
 }
 
-void Search::Worker::do_null_move(Position& pos, Stack* const ss) {
-    pos.do_null_move();
+void Search::Worker::do_null_move(Position& pos, Stack* const ss, bool realPass) {
+    pos.do_null_move(realPass);
     ss->currentMove                   = Move::null();
     ss->continuationHistory           = &continuationHistory[0][0][NO_PIECE][0];
     ss->continuationCorrectionHistory = &continuationCorrectionHistory[NO_PIECE][0];
@@ -975,7 +975,9 @@ Value Search::Worker::search(
         Depth R = 7 + depth / 3 + std::clamp((ss->staticEval - beta) / 256, 0, ss->ply / 2)
                 - int(threadIdx & 1);
         R -= seekMate * R / 2;
-        do_null_move(pos, ss);
+        // the side behind on count: a real pass would hand the opponent an instant count win,
+        // so use a chess-style null move for it
+        do_null_move(pos, ss, pos.material_counting_result() > 0);
 
         Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
 

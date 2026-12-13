@@ -334,7 +334,7 @@ class Worker {
 
     void
     do_move(Position& pos, const Move move, const bool givesCheck, const bool capture, Stack& ss);
-    void do_null_move(Position& pos, Stack* const ss);
+    void do_null_move(Position& pos, Stack* const ss, bool realPass = true);
     void undo_move(Position& pos, const Move move);
     void undo_null_move(Position& pos);
 

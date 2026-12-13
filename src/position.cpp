@@ -763,7 +763,7 @@ void Position::undo_move(Move m) {
 
 // Makes a null move: the side to move passes the turn without changing the board.
 // Not to be confused with the Janggi pass, which is a regular move.
-void Position::do_null_move() {
+void Position::do_null_move(bool realPass) {
 
     assert(!checkers());
 
@@ -777,7 +777,7 @@ void Position::do_null_move() {
     st->move          = Move::null();
     st->checkersBB    = 0;
     st->bikjang       = previousSt->bikjang;
-    st->pass          = true;  // the null move is a real Janggi pass (double pass ends the game)
+    st->pass          = realPass;  // a real Janggi pass (double pass ends the game), or a chess-style null
     st->noPrev        = false;
     st->acc.computed[WHITE] = st->acc.computed[BLACK] = false;
     st->dirtyPiece.pc = NO_PIECE;

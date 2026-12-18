@@ -18,7 +18,10 @@
 
 #include "movegen.h"
 
+#include <algorithm>
 #include <cassert>
+#include <cstdlib>
+#include <iostream>
 
 #include "attacks.h"
 #include "bitboard.h"
@@ -58,6 +61,58 @@ inline Move* splat_moves(const Position& pos, const LegalityMasks& lm, Move* mov
     return moveList;
 }
 
+
+// Squares on which a non-king move can answer a single check: the
+// checker's square and the squares that can interpose (the whole segment, screen
+// square included, for rook and cannon; the leg squares for horse and elephant).
+// Returns false if the position needs the unfiltered generation.
+bool evasion_targets(const Position& pos, Square ksq, Bitboard& T) {
+
+    using namespace Attacks;
+
+    const Bitboard checkers = pos.checkers();
+    assert(checkers);
+    if (more_than_one(checkers))
+        return false;
+
+    const Square   s  = lsb(checkers);
+    const PieceType pt = type_of(pos.piece_on(s));
+    T                  = checkers;
+    switch (pt)
+    {
+    case PAWN :
+        return true;
+    case KNIGHT :
+        T |= LeapLeg1[0][s][ksq];
+        return true;
+    case BISHOP :
+        T |= LeapLeg1[1][s][ksq] | LeapLeg2[1][s][ksq];
+        return true;
+    case ROOK :
+    case CANNON :
+        for (int d = 0; d < 4; ++d)
+            if (RayBB[d][ksq] & s)
+            {
+                T |= RayBB[d][ksq] ^ RayBB[d][s];
+                return true;
+            }
+        for (int k = 0; k < 4; ++k)
+        {
+            Square p0 = DiagPath[ksq][k][0], p1 = DiagPath[ksq][k][1];
+            if (p0 != SQ_NONE && (p0 == s || p1 == s))
+            {
+                T |= square_bb(p0);
+                if (p1 != SQ_NONE)
+                    T |= square_bb(p1);
+                return true;
+            }
+        }
+        return false;
+    default :
+        return false;
+    }
+}
+
 }  // namespace
 
 // <CAPTURES>     Generates all legal captures
@@ -67,7 +122,7 @@ inline Move* splat_moves(const Position& pos, const LegalityMasks& lm, Move* mov
 //
 // Returns a pointer to the end of the move list.
 template<GenType Type>
-Move* generate(const Position& pos, Move* moveList) {
+static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
 
     static_assert(Type != ALL, "Unsupported type in generate()");
     assert((Type == EVASIONS) == bool(pos.checkers()));
@@ -87,46 +142,60 @@ Move* generate(const Position& pos, Move* moveList) {
         pos.legality_masks(lm.blockFrom, lm.dangerTo);
     const LegalityMasks none{false, 0, 0};
 
+    // In check a non-king move is only legal if it goes to T or its piece is in F
+    Bitboard T = AllSquaresBB, F = 0;
+    if (Type == EVASIONS && filter)
+    {
+        if (!evasion_targets(pos, pos.king_square(us), T))
+            T = AllSquaresBB;
+        else
+        {
+            Bitboard unused;
+            pos.legality_masks(F, unused);
+        }
+    }
+    auto tgt = [&](Square from, Bitboard t) { return (F & from) ? t : t & T; };
+
     Bitboard bb = pos.pieces(us, PAWN);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList    = splat_moves(pos, lm, moveList, from, Attacks::pawn_attacks_bb(us, from) & bounded);
+        moveList    = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::pawn_attacks_bb(us, from) & bounded));
     }
 
     bb = pos.pieces(us, KNIGHT);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList    = splat_moves(pos, lm, moveList, from, Attacks::horse_attacks_bb(from, occupied) & bounded);
+        moveList    = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::horse_attacks_bb(from, occupied) & bounded));
     }
 
     bb = pos.pieces(us, BISHOP);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList = splat_moves(pos, lm, moveList, from, Attacks::elephant_attacks_bb(from, occupied) & bounded);
+        moveList = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::elephant_attacks_bb(from, occupied) & bounded));
     }
 
     bb = pos.pieces(us, ROOK);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList    = splat_moves(pos, lm, moveList, from, Attacks::rook_attacks_bb(from, occupied) & bounded);
+        moveList    = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::rook_attacks_bb(from, occupied) & bounded));
     }
 
     bb = pos.pieces(us, CANNON);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList = splat_moves(pos, lm, moveList, from, Attacks::cannon_attacks_bb(from, occupied, cannons) & bounded);
+        moveList = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::cannon_attacks_bb(from, occupied, cannons) & bounded));
     }
 
     bb = pos.pieces(us, ADVISOR);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList    = splat_moves(pos, lm, moveList, from, Attacks::PalaceStepBB[from] & PalaceBB[us] & bounded);
+        moveList    = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::PalaceStepBB[from] & PalaceBB[us] & bounded));
     }
 
     const Square ksq = pos.king_square(us);
@@ -141,6 +210,25 @@ Move* generate(const Position& pos, Move* moveList) {
     }
 
     return moveList;
+}
+
+template<GenType Type>
+Move* generate(const Position& pos, Move* moveList) {
+#ifdef EVASION_VERIFY
+    if (Type == EVASIONS)
+    {
+        Move  full[MAX_MOVES];
+        Move* e = generate_impl<Type>(pos, full, false);
+        Move* r = generate_impl<Type>(pos, moveList, true);
+        if (e - full != r - moveList || !std::equal(full, e, moveList))
+        {
+            std::cerr << "EVASION MISMATCH " << pos.fen() << std::endl;
+            std::abort();
+        }
+        return r;
+    }
+#endif
+    return generate_impl<Type>(pos, moveList, true);
 }
 
 // Explicit template instantiations

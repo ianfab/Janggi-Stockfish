@@ -209,7 +209,9 @@ class Position {
    private:
     // Initialization helpers (used while setting up a position)
     void set_state() const;
-    void compute_threats() const;
+    void     compute_threats() const;
+    Bitboard least_attackers(
+      Square s, Bitboard occupied, Color c, bool withCannons, PieceType& pt) const;
     // Can the move from -> to change the attackers of the king of colour c?
     bool king_may_change(Color c, Square from, Square to) const {
         if (!(st->dangerValid & (1 << c)))

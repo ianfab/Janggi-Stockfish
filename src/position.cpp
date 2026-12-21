@@ -338,37 +338,10 @@ std::string Position::fen() const {
     return ss.str();
 }
 
-// Returns the attackers of colour c to square s, with the board occupied as in
-// 'occupied'. 'cannons' contains the cannons of both colours that are on the
-// board in the position being examined (a cannon can never be a screen).
-Bitboard Position::attackers_to(Square s, Bitboard occupied, Color c, Bitboard cannons) const {
+// The cannons in 'cn' attacking s. 'cannons' holds the cannons of both colours.
+sf_always_inline static Bitboard cannon_attackers(Square s, Bitboard occupied, Bitboard cn, Bitboard cannons) {
 
-    Bitboard b = Attacks::pawn_attackers_bb(c, s) & pieces(c, PAWN);
-    // king and advisor only move (and so attack) inside their own palace
-    if (PalaceBB[c] & s)
-        b |= Attacks::PalaceStepBB[s] & pieces(c, KING, ADVISOR);
-
-    const Bitboard rooks = pieces(c, ROOK);
-    if (Attacks::RookPseudoBB[s] & rooks)
-        b |= Attacks::rook_attacks_bb(s, occupied) & rooks;
-
-    Bitboard h = Attacks::LeaperFromBB[0][s] & pieces(c, KNIGHT);
-    while (h)
-    {
-        Square from = pop_lsb(h);
-        if (!(occupied & Attacks::LeapLeg1[0][from][s]))
-            b |= from;
-    }
-
-    Bitboard e = Attacks::LeaperFromBB[1][s] & pieces(c, BISHOP);
-    while (e)
-    {
-        Square from = pop_lsb(e);
-        if (!(occupied & Attacks::LeapLeg1[1][from][s]) && !(occupied & Attacks::LeapLeg2[1][from][s]))
-            b |= from;
-    }
-
-    const Bitboard cn = cannons & pieces(c);
+    Bitboard b = 0;
     if (Attacks::RookPseudoBB[s] & cn)
     {
         // For each direction: the first piece is the screen (not a cannon),
@@ -403,6 +376,97 @@ Bitboard Position::attackers_to(Square s, Bitboard occupied, Color c, Bitboard c
     }
 
     return b;
+}
+
+// Returns the attackers of colour c to square s, with the board occupied as in
+// 'occupied'. 'cannons' contains the cannons of both colours that are on the
+// board in the position being examined (a cannon can never be a screen).
+Bitboard Position::attackers_to(Square s, Bitboard occupied, Color c, Bitboard cannons) const {
+
+    Bitboard b = Attacks::pawn_attackers_bb(c, s) & pieces(c, PAWN);
+    // king and advisor only move (and so attack) inside their own palace
+    if (PalaceBB[c] & s)
+        b |= Attacks::PalaceStepBB[s] & pieces(c, KING, ADVISOR);
+
+    const Bitboard rooks = pieces(c, ROOK);
+    if (Attacks::RookPseudoBB[s] & rooks)
+        b |= Attacks::rook_attacks_bb(s, occupied) & rooks;
+
+    Bitboard h = Attacks::LeaperFromBB[0][s] & pieces(c, KNIGHT);
+    while (h)
+    {
+        Square from = pop_lsb(h);
+        if (!(occupied & Attacks::LeapLeg1[0][from][s]))
+            b |= from;
+    }
+
+    Bitboard e = Attacks::LeaperFromBB[1][s] & pieces(c, BISHOP);
+    while (e)
+    {
+        Square from = pop_lsb(e);
+        if (!(occupied & Attacks::LeapLeg1[1][from][s]) && !(occupied & Attacks::LeapLeg2[1][from][s]))
+            b |= from;
+    }
+
+    return b | cannon_attackers(s, occupied, cannons & pieces(c), cannons);
+}
+
+// The least valuable attackers of colour c to square s among the pieces in
+// 'occupied', in the order of the exchange evaluation: soldier, advisor,
+// elephant, horse, cannon, rook, king. Returns the attackers of the first type
+// found (empty if there is none) and sets 'pt' to it. This is attackers_to() cut
+// off after the first hit, so the line scans are only done if needed.
+Bitboard Position::least_attackers(
+  Square s, Bitboard occupied, Color c, bool withCannons, PieceType& pt) const {
+
+    const Bitboard own = pieces(c) & occupied;
+    Bitboard       b;
+
+    pt = PAWN;
+    if ((b = Attacks::pawn_attackers_bb(c, s) & own & pieces(PAWN)))
+        return b;
+
+    const Bitboard palace = PalaceBB[c] & s ? Attacks::PalaceStepBB[s] & own : Bitboard(0);
+    pt                    = ADVISOR;
+    if ((b = palace & pieces(ADVISOR)))
+        return b;
+
+    pt = BISHOP;
+    for (Bitboard e = Attacks::LeaperFromBB[1][s] & own & pieces(BISHOP); e;)
+    {
+        Square from = pop_lsb(e);
+        if (!(occupied & Attacks::LeapLeg1[1][from][s]) && !(occupied & Attacks::LeapLeg2[1][from][s]))
+            b |= from;
+    }
+    if (b)
+        return b;
+
+    pt = KNIGHT;
+    for (Bitboard h = Attacks::LeaperFromBB[0][s] & own & pieces(KNIGHT); h;)
+    {
+        Square from = pop_lsb(h);
+        if (!(occupied & Attacks::LeapLeg1[0][from][s]))
+            b |= from;
+    }
+    if (b)
+        return b;
+
+    pt = CANNON;
+    if (withCannons)
+    {
+        const Bitboard cannons = pieces(CANNON) & occupied;
+        if ((b = cannon_attackers(s, occupied, cannons & own, cannons)))
+            return b;
+    }
+
+    pt                   = ROOK;
+    const Bitboard rooks = own & pieces(ROOK);
+    if (Attacks::RookPseudoBB[s] & rooks)
+        if ((b = Attacks::rook_attacks_bb(s, occupied) & rooks))
+            return b;
+
+    pt = KING;
+    return palace & pieces(KING);
 }
 
 // Per-position data for the king of colour c, used to skip the full attack scan when
@@ -850,38 +914,41 @@ bool Position::see_ge(Move m, int threshold) const {
     {
         stm = ~stm;
 
-        const Bitboard cannons = pieces(CANNON) & occupied;
-        // Only the side to move of the exchange can capture: scan attackers of that colour only
-        Bitboard stmAttackers = attackers_to(to, occupied, stm, cannons) & occupied;
-
-        // A cannon cannot capture a cannon
-        if (onTo == CANNON)
-            stmAttackers &= ~pieces(CANNON);
+        // Only the side to move of the exchange can capture: find its least valuable
+        // attacker. A cannon cannot capture a cannon.
+        PieceType      next;
+        const Bitboard bb = least_attackers(to, occupied, stm, onTo != CANNON, next);
+#ifdef SEE_VERIFY
+        {
+            Bitboard all =
+              attackers_to(to, occupied, stm, pieces(CANNON) & occupied) & occupied;
+            if (onTo == CANNON)
+                all &= ~pieces(CANNON);
+            PieceType ref = NO_PIECE_TYPE;
+            for (PieceType pt : {PAWN, ADVISOR, BISHOP, KNIGHT, CANNON, ROOK, KING})
+                if (all & pieces(pt))
+                {
+                    ref = pt;
+                    break;
+                }
+            if (ref == NO_PIECE_TYPE ? bool(bb) : !bb || next != ref || bb != (all & pieces(ref)))
+                std::abort();
+        }
+#endif
 
         // Don't allow pinned pieces to attack as long as there are
         // pinners on their original square: pins are ignored in this simplified version.
-        if (!stmAttackers)
+        if (!bb)
             break;
 
         res ^= 1;
 
-        // Locate and remove the next least valuable attacker, and add to
-        // the bitboard 'attackers' any X-ray attackers behind it.
-        Bitboard  bb;
-        PieceType next = NO_PIECE_TYPE;
-        for (PieceType pt : {PAWN, ADVISOR, BISHOP, KNIGHT, CANNON, ROOK})
-            if ((bb = stmAttackers & pieces(pt)))
-            {
-                next = pt;
-                break;
-            }
-
-        if (next == NO_PIECE_TYPE)  // KING
+        if (next == KING)
         {
             // If we "capture" with the king but the opponent still has attackers,
             // the capture is illegal: reverse the result.
             const Bitboard ca = pieces(CANNON) & occupied;
-            Bitboard theirs   = attackers_to(to, occupied ^ (stmAttackers & pieces(KING)), ~stm, ca) & occupied;
+            Bitboard theirs   = attackers_to(to, occupied ^ bb, ~stm, ca) & occupied;
             return theirs ? res ^ 1 : res;
         }
 

@@ -198,8 +198,33 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
         moveList    = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::PalaceStepBB[from] & PalaceBB[us] & bounded));
     }
 
-    const Square ksq = pos.king_square(us);
-    moveList         = splat_moves(pos, none, moveList, ksq, Attacks::PalaceStepBB[ksq] & PalaceBB[us] & bounded);
+    const Square   ksq    = pos.king_square(us);
+    const Bitboard kingTo = Attacks::PalaceStepBB[ksq] & PalaceBB[us] & bounded;
+
+    // A quiet king move out of check and confrontation is legal iff the target is
+    // not attacked with our king removed, which is what the threat map holds. The
+    // enemy king and advisors are left out, as in attackers_to(): they cannot
+    // reach our palace.
+    if (Type == QUIETS && lm.fast)
+    {
+        auto attacked = [&] {
+            return pos.threats_by(PAWN) | pos.threats_by(KNIGHT) | pos.threats_by(BISHOP)
+                 | pos.threats_by(ROOK) | pos.threats_by(CANNON);
+        };
+#ifdef KING_VERIFY
+        for (Bitboard b = kingTo; b;)
+        {
+            Square to = pop_lsb(b);
+            if (pos.legal_unchecked(Move(ksq, to)) == bool(attacked() & to))
+                std::cerr << "KING MISMATCH " << pos.fen() << std::endl, std::abort();
+        }
+#endif
+        if (kingTo)
+            for (Bitboard b = kingTo & ~attacked(); b;)
+                *moveList++ = Move(ksq, pop_lsb(b));
+    }
+    else
+        moveList = splat_moves(pos, none, moveList, ksq, kingTo);
 
     // The pass is encoded as a king move to its own square
     if (Type != CAPTURES)

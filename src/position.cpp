@@ -679,8 +679,10 @@ bool Position::gives_check(Move m) const {
             return true;
     }
 
-    // Discovered check needs a change on a square that influences attacks on the king
-    if (!king_may_change(~us, from, to))
+    // Discovered check needs a change on a square that influences attacks on the king.
+    // While the kings face each other, the opponent can already be in check (FEN of a
+    // position after a pass in check), so do the full test then.
+    if (!st->bikjang && !king_may_change(~us, from, to))
         return false;
 
     // Discovered check (or a check by another piece changed by the new occupancy)
@@ -1067,7 +1069,10 @@ bool Position::is_game_end(Value& result, int ply) const {
                     }
                     else
                     {
-                        if (!stp2->capturedPiece && stp->move.from_sq() == stp2->move.to_sq())
+                        // stp2 can be the state of a search null move, which has no
+                        // squares. The root state (Move::none()) reads as a1, like in FSF.
+                        if (!stp2->capturedPiece && stp2->move != Move::null()
+                            && stp->move.from_sq() == Square(stp2->move.raw() & 0x7F))
                         {
                             result = convert_mate_value(VALUE_MATE, ply);
                             return true;

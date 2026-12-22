@@ -1161,10 +1161,6 @@ moves_loop:  // When in check, search starts here
                 int history = (*contHist[0])[movedPiece][move.to_sq()]
                             + (*contHist[1])[movedPiece][move.to_sq()];
 
-                // Continuation history based pruning
-                if (history < -4136 * depth)
-                    continue;
-
                 history += 69 * mainHistory[us][move.raw()] / 32;
 
                 // (*Scaler): Generally, lower divisors scale well

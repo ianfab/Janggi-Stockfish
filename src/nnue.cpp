@@ -255,7 +255,7 @@ constexpr int VecLanes = sizeof(vec_t) / sizeof(i16);
 constexpr int TileRegs = 8;
 static_assert(FtHalfDims % (TileRegs * VecLanes) == 0);
 
-inline void apply(i16* out, i16* out2, const i16* in, const i16* const* add, int na,
+sf_always_inline void apply(i16* out, i16* out2, const i16* in, const i16* const* add, int na,
                   const i16* const* sub, int ns) {
     for (int j0 = 0; j0 < FtHalfDims; j0 += TileRegs * VecLanes)
     {
@@ -276,7 +276,7 @@ inline void apply(i16* out, i16* out2, const i16* in, const i16* const* add, int
     }
 }
 #else
-inline void apply(i16* out, i16* out2, const i16* in, const i16* const* add, int na,
+sf_always_inline void apply(i16* out, i16* out2, const i16* in, const i16* const* add, int na,
                   const i16* const* sub, int ns) {
     for (int j = 0; j < FtHalfDims; ++j)
     {

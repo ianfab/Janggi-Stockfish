@@ -675,8 +675,17 @@ void generate_training_data(std::istringstream& is, const OptionsMap& mainOption
         setopt("name NumaPolicy value none");
         setopt("name Hash value " + std::to_string(p.hashMB));
     }
-    if (auto msg = Eval::NNUE::load(std::string(mainOptions["EvalFile"]), ""))
-        std::cout << *msg << std::endl;
+    const std::string evalFile = std::string(mainOptions["EvalFile"]);
+    bool              netOk    = false;
+    if (!evalFile.empty() && evalFile != Eval::NNUE::EvalFileAuto)
+        if (auto msg = Eval::NNUE::load(evalFile, "", &netOk))
+            std::cout << *msg << std::endl;
+    if (!netOk)
+        if (auto msg = Eval::NNUE::load(mainOptions["UCI_Variant"] == "janggimodern"
+                                          ? Eval::NNUE::EvalFileModernName
+                                          : Eval::NNUE::EvalFileDefaultName,
+                                        ""))
+            std::cout << *msg << std::endl;
     std::cout << "INFO: network " << Eval::NNUE::loaded_name() << std::endl;
 
     Generator gen(p, std::move(engines));

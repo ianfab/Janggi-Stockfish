@@ -52,7 +52,7 @@ class Engine:
         o = self.until(lambda l: l.startswith('Final evaluation'))
         rows = {}
         for l in o:
-            m = re.match(r'NNUE bucket (\d) psqt (-?\d+) positional (-?\d+) total (-?\d+)', l)
+            m = re.match(r'NNUE bucket (\d+) psqt (-?\d+) positional (-?\d+) total (-?\d+)', l)
             if m:
                 rows[int(m.group(1))] = tuple(int(x) for x in m.groups()[1:])
         return rows
@@ -61,7 +61,7 @@ class Engine:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--engine', default=os.path.join(here, '..', 'src', 'stockfish'))
-    ap.add_argument('--net', default=os.path.join(here, '..', 'src', 'janggi-fsfhka9x10-j08a-20261204-ae450051.nnue'))
+    ap.add_argument('--net', default=os.path.join(here, '..', 'src', 'janggi-fsfhka9x10-k03a-20261223-ca9e72a9.nnue'))
     ap.add_argument('--games', type=int, default=6)
     ap.add_argument('--plies', type=int, default=120)
     ap.add_argument('--seed', type=int, default=1)
@@ -85,7 +85,7 @@ def main():
                     ref = R.evaluate(net, fen)
                     n += 1
                     ok = True
-                    for b in range(8):
+                    for b in range(R.LAYER_STACKS):
                         r = ref['all'][b]
                         # total = (psqt_raw + positional_raw) / 16 with C division, which is r['value']
                         exp = (r['psqt'], r['positional'], r['value'])
@@ -95,7 +95,7 @@ def main():
                             break
                     bad += not ok
             fen = e.fen_after(fen, random.choice(mv))
-    print(f'checked {n} positions x 8 buckets, {bad} mismatches')
+    print(f'checked {n} positions x {R.LAYER_STACKS} buckets, {bad} mismatches')
     sys.exit(1 if bad else 0)
 
 

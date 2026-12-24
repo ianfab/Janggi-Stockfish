@@ -17,7 +17,9 @@
 */
 
 // NNUE evaluation with the Fairy-Stockfish Janggi network format
-// (HalfKAv2-style features, 512x2 -> 16 -> 32 -> 1, 8 layer stacks / PSQT buckets).
+// (HalfKAv2-style features, 512x2 -> 16 -> 32 -> 1, 8 or 16 layer stacks / PSQT buckets).
+// The number of stacks, and with it the bucket function, is chosen at run time by the architecture hash of the
+// net file: 8 stacks = material(4) x count bit, 16 stacks = material(4) x count bit x side to move.
 // The exact file format is documented in docs/NNUE.md.
 
 #ifndef NNUE_H_INCLUDED
@@ -34,11 +36,18 @@ class Position;
 
 namespace Eval::NNUE {
 
-// Default network, embedded into the binary (unless built with NNUE_EMBEDDING_OFF)
+// Default networks, one per rule set, both embedded into the binary (unless built with NNUE_EMBEDDING_OFF)
 #ifndef NNUE_DEFAULT_NET
-    #define NNUE_DEFAULT_NET "janggi-fsfhka9x10-j08a-20261204-ae450051.nnue"
+    #define NNUE_DEFAULT_NET "janggi-fsfhka9x10-k03a-20261223-ca9e72a9.nnue"
 #endif
-constexpr const char* EvalFileDefaultName = NNUE_DEFAULT_NET;
+#ifndef NNUE_MODERN_NET
+    #define NNUE_MODERN_NET "janggi-fsfhka9x10-j08a-20261204-ae450051.nnue"
+#endif
+constexpr const char* EvalFileDefaultName = NNUE_DEFAULT_NET;  // janggi
+constexpr const char* EvalFileModernName  = NNUE_MODERN_NET;   // janggimodern
+
+// Default value of the EvalFile option: use the default network of the current rule set
+constexpr const char* EvalFileAuto = "<default>";
 
 // Feature transformer outputs per perspective. Compile-time: 512 (default, the embedded net)
 // or 1024 (build with `make ... nnue_l1=1024`, which defines NNUE_L1). A net file only loads in
@@ -48,13 +57,13 @@ constexpr const char* EvalFileDefaultName = NNUE_DEFAULT_NET;
 #endif
 constexpr int FtHalfDims   = NNUE_L1;
 constexpr int FtInputDims  = 10530;  // 9 king buckets * (13 piece planes * 90 squares)
-constexpr int PsqtBuckets  = 8;
-constexpr int LayerStacks  = 8;
+// Capacity of the accumulators; a net uses 8 or 16 of them
+constexpr int MaxBuckets = 16;
 
 // Per-position accumulator (one per StateInfo). Both perspectives are updated lazily.
 struct Accumulator {
     alignas(64) i16 acc[COLOR_NB][FtHalfDims];
-    alignas(32) i32 psqt[COLOR_NB][PsqtBuckets];
+    alignas(32) i32 psqt[COLOR_NB][MaxBuckets];
     bool computed[COLOR_NB];
 };
 
@@ -62,7 +71,7 @@ struct Accumulator {
 // a refresh only has to apply the difference between the cached and the current board.
 struct RefreshEntry {
     alignas(64) i16 acc[FtHalfDims];
-    alignas(32) i32 psqt[PsqtBuckets];
+    alignas(32) i32 psqt[MaxBuckets];
     Piece board[96];  // padded to whole 8-byte words
     u32   generation;  // matches the loaded network, 0 = unused
 };
@@ -80,9 +89,14 @@ bool loaded();
 // Name of the loaded network ("" if none)
 const std::string& loaded_name();
 
-// Loads the network from file or, if the name equals the default name and no such
-// file exists, from the embedded data. Returns an info/error message.
-std::optional<std::string> load(const std::string& evalFile, const std::string& binaryDirectory);
+// Loads the network from file or, if the name equals one of the default names, from the embedded data.
+// Returns an info/error message; 'ok' tells whether the requested network is now in use. On failure the
+// previously loaded network is kept.
+std::optional<std::string>
+load(const std::string& evalFile, const std::string& binaryDirectory, bool* ok = nullptr);
+
+// Changes whenever another network is installed (accumulators computed before are then invalid)
+u32 generation();
 
 // True if the net can evaluate this position (network loaded, both generals in their palace)
 bool applicable(const Position& pos);

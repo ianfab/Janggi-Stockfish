@@ -116,7 +116,8 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
                             [this](const Option& o) -> std::optional<std::string> {
                                 wait_for_search_finished();
                                 set_rules(o == "janggimodern");
-                                return std::nullopt;
+                                // switch to the default network of the new rule set
+                                return netFollowsVariant ? load_network() : std::nullopt;
                             }));
 
     options.add(  //
@@ -125,11 +126,11 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
           return std::nullopt;
       }));
 
-    // The default network is embedded into the binary
+    // The default networks (one per rule set) are embedded into the binary
     options.add(  //
-      "EvalFile", Option(Eval::NNUE::EvalFileDefaultName, [this](const Option& o) {
+      "EvalFile", Option(Eval::NNUE::EvalFileAuto, [this](const Option&) {
           wait_for_search_finished();
-          return Eval::NNUE::load(std::string(o), binaryDirectory.string());
+          return load_network();
       }));
 
     if (auto msg = Eval::NNUE::load(Eval::NNUE::EvalFileDefaultName, binaryDirectory.string()))
@@ -137,6 +138,44 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 
     threads.clear();
     resize_threads();
+}
+
+// Loads the network selected by the EvalFile and UCI_Variant options. An explicitly set EvalFile applies to
+// both rule sets; if it cannot be loaded, the default network of the current rule set is used.
+std::optional<std::string> Engine::load_network() {
+    const u32         before = Eval::NNUE::generation();
+    const std::string value  = std::string(options["EvalFile"]);
+    const std::string dir    = binaryDirectory.string();
+
+    std::optional<std::string> msg;
+    bool                       ok = false;
+
+    if (!value.empty() && value != Eval::NNUE::EvalFileAuto)
+        msg = Eval::NNUE::load(value, dir, &ok);
+
+    netFollowsVariant = !ok;
+    if (!ok)
+    {
+        const std::string name = options["UCI_Variant"] == "janggimodern"
+                                 ? Eval::NNUE::EvalFileModernName
+                                 : Eval::NNUE::EvalFileDefaultName;
+        const auto        err  = Eval::NNUE::load(name, dir, &ok);
+        const std::string note = err ? *err
+                               : Eval::NNUE::generation() != before || msg
+                                 ? "info string NNUE network " + name
+                                 : "";
+        if (!note.empty())
+            msg = msg ? *msg + "\n" + note : note;
+    }
+
+    // Everything that depends on the evaluation is stale with another network
+    if (Eval::NNUE::generation() != before)
+    {
+        search_clear();
+        pos.invalidate_accumulators();
+    }
+
+    return msg;
 }
 
 // Selects the rule set; the current position is set up again since some state depends on it

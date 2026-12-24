@@ -49,7 +49,7 @@
     #endif
     #define NNUE_STR2(x) #x
     #define NNUE_STR(x) NNUE_STR2(x)
-    #define NNUE_EMBED_FILE NNUE_STR(NNUE_EMBED_DIR) "/" NNUE_DEFAULT_NET
+    #define NNUE_EMBED_PATH(name) NNUE_STR(NNUE_EMBED_DIR) "/" name
 
     #if defined(__APPLE__)
         #define NNUE_SYM(x) "_" #x
@@ -62,17 +62,21 @@
         #define NNUE_SECTION ".section .rodata\n"
     #endif
 
-__asm__(NNUE_SECTION ".balign 64\n"
-        ".global " NNUE_SYM(gEmbeddedNNUEData) "\n" NNUE_SYM(gEmbeddedNNUEData) ":\n"
-        ".incbin \"" NNUE_EMBED_FILE "\"\n"
-        ".global " NNUE_SYM(gEmbeddedNNUEEnd) "\n" NNUE_SYM(gEmbeddedNNUEEnd) ":\n"
-        ".byte 0\n"
-        ".text\n");
+    #define NNUE_INCBIN(data, end, name) \
+        __asm__(NNUE_SECTION ".balign 64\n" \
+                ".global " NNUE_SYM(data) "\n" NNUE_SYM(data) ":\n" \
+                ".incbin \"" NNUE_EMBED_PATH(name) "\"\n" \
+                ".global " NNUE_SYM(end) "\n" NNUE_SYM(end) ":\n" \
+                ".byte 0\n" \
+                ".text\n"); \
+        extern "C" { \
+        extern const unsigned char data[]; \
+        extern const unsigned char end[]; \
+        }
 
-extern "C" {
-extern const unsigned char gEmbeddedNNUEData[];
-extern const unsigned char gEmbeddedNNUEEnd[];
-}
+NNUE_INCBIN(gEmbeddedNNUEData, gEmbeddedNNUEEnd, NNUE_DEFAULT_NET)
+NNUE_INCBIN(gEmbeddedModernData, gEmbeddedModernEnd, NNUE_MODERN_NET)
+
     #define NNUE_HAVE_EMBEDDED 1
 #else
     #define NNUE_HAVE_EMBEDDED 0
@@ -100,7 +104,9 @@ constexpr u32 StackHashFor(int l1) {
 }
 constexpr u32 FtHash    = FtHashFor(FtHalfDims);
 constexpr u32 StackHash = StackHashFor(FtHalfDims);
-constexpr u32 FileHash  = FtHash ^ StackHash;
+// The stack count is not otherwise encoded: 16-stack nets carry a different file hash
+constexpr u32 FileHash8  = FtHash ^ StackHash;
+constexpr u32 FileHash16 = FileHash8 ^ 0x4B303316u;
 static_assert(FtHashFor(512) == 0x5F2348B8 && StackHashFor(512) == 0x633376CA
               && (FtHashFor(512) ^ StackHashFor(512)) == 0x3C103E72);
 static_assert(FtHalfDims % 64 == 0, "FT width must be a multiple of 64 (SIMD blocks)");
@@ -127,14 +133,17 @@ struct Stack {
 };
 
 struct Network {
+    int buckets;       // layer stacks = PSQT buckets of this net: 8 or 16
+    int colourStride;  // added to the bucket if Black is to move: 0 (8 stacks) or 8 (16 stacks)
     alignas(64) i16 ftBias[FtHalfDims];
     alignas(64) i16 ftWeight[FtInputDims * FtHalfDims];
-    alignas(64) i32 psqtWeight[FtInputDims * PsqtBuckets];
-    Stack stacks[LayerStacks];
+    alignas(64) i32 psqtWeight[FtInputDims * MaxBuckets];  // rows of 'buckets' values
+    Stack stacks[MaxBuckets];
 };
 
 Network*    net = nullptr;
 std::string netName;
+std::string netSource;  // "embedded" or the path, to skip reloading an embedded net that is in use
 
 // ---- Feature indexing ----------------------------------------------------------------
 
@@ -213,9 +222,13 @@ inline int feature(Color persp, Piece pc, Square s, int kb) {
 // ---- Accumulator updates -------------------------------------------------------------
 
 inline const i16* ft_row(int idx) { return net->ftWeight + usize(idx) * FtHalfDims; }
-inline const i32* psqt_row(int idx) { return net->psqtWeight + usize(idx) * PsqtBuckets; }
+// PB = net->buckets, a template parameter so that the PSQT loops have a constant length
+template<int PB>
+inline const i32* psqt_row(int idx) {
+    return net->psqtWeight + usize(idx) * PB;
+}
 
-u32 generation = 0;  // identifies the loaded network, for the refresh caches
+u32 netGeneration = 0;  // identifies the loaded network, for the refresh caches
 
 constexpr int Block = 64;  // int16 values processed in registers at a time
 
@@ -279,16 +292,17 @@ inline void apply(i16* out, i16* out2, const i16* in, const i16* const* add, int
 }
 #endif
 
+template<int PB>
 void refresh(const Position& pos, Accumulator& a, Color persp, int kb) {
 
     RefreshEntry& e = pos.refresh_cache().entry[persp][kb / PlaneSize];
 
-    if (e.generation != generation)
+    if (e.generation != netGeneration)
     {
         std::memcpy(e.acc, net->ftBias, sizeof(e.acc));
         std::memset(e.psqt, 0, sizeof(e.psqt));
         std::memset(e.board, 0, sizeof(e.board));
-        e.generation = generation;
+        e.generation = netGeneration;
     }
 
     // Features that differ between the cached board and the current one
@@ -317,13 +331,13 @@ void refresh(const Position& pos, Accumulator& a, Color persp, int kb) {
             {
                 const int idx = feature(persp, o, s, kb);
                 subRows[ns]   = ft_row(idx);
-                subPs[ns++]   = psqt_row(idx);
+                subPs[ns++]   = psqt_row<PB>(idx);
             }
             if (n != NO_PIECE)
             {
                 const int idx = feature(persp, n, s, kb);
                 addRows[na]   = ft_row(idx);
-                addPs[na++]   = psqt_row(idx);
+                addPs[na++]   = psqt_row<PB>(idx);
             }
         }
     }
@@ -332,14 +346,14 @@ void refresh(const Position& pos, Accumulator& a, Color persp, int kb) {
 
     apply(e.acc, a.acc[persp], e.acc, addRows, na, subRows, ns);
     for (int k = 0; k < na; ++k)
-        for (int b = 0; b < PsqtBuckets; ++b)
+        for (int b = 0; b < PB; ++b)
             e.psqt[b] += addPs[k][b];
     for (int k = 0; k < ns; ++k)
-        for (int b = 0; b < PsqtBuckets; ++b)
+        for (int b = 0; b < PB; ++b)
             e.psqt[b] -= subPs[k][b];
     std::memcpy(e.board, cur, sizeof(e.board));
 
-    std::memcpy(a.psqt[persp], e.psqt, sizeof(e.psqt));
+    std::memcpy(a.psqt[persp], e.psqt, PB * sizeof(i32));
     a.computed[persp] = true;
 }
 
@@ -353,13 +367,13 @@ inline bool moves_general(const StateInfo* s, Color persp) {
 // Applies (Forward) or undoes (!Forward) the move recorded in 'moved' on the accumulator 'fa' of one
 // perspective, writing 'ta'. Forward: fa belongs to the parent of 'moved', ta to 'moved' itself.
 // Backward: fa belongs to 'moved', ta to its parent.
-template<bool Forward>
+template<bool Forward, int PB>
 void step(const StateInfo* moved, const Accumulator& fa, Accumulator& ta, Color persp, int kb) {
 
     if (no_change(moved))
     {
         std::memcpy(ta.acc[persp], fa.acc[persp], sizeof(ta.acc[persp]));
-        std::memcpy(ta.psqt[persp], fa.psqt[persp], sizeof(ta.psqt[persp]));
+        std::memcpy(ta.psqt[persp], fa.psqt[persp], PB * sizeof(i32));
         ta.computed[persp] = true;
         return;
     }
@@ -371,8 +385,8 @@ void step(const StateInfo* moved, const Accumulator& fa, Accumulator& ta, Color 
     const int  ia = Forward ? fadd : fsub, is = Forward ? fsub : fadd;
     const i16* addRows[2] = {ft_row(ia), nullptr};
     const i16* subRows[2] = {ft_row(is), nullptr};
-    const i32* pa         = psqt_row(ia);
-    const i32* ps         = psqt_row(is);
+    const i32* pa         = psqt_row<PB>(ia);
+    const i32* ps         = psqt_row<PB>(is);
     i32*       po         = ta.psqt[persp];
     const i32* pi         = fa.psqt[persp];
     int        na = 1, ns = 1;
@@ -381,22 +395,22 @@ void step(const StateInfo* moved, const Accumulator& fa, Accumulator& ta, Color 
     {
         const int rem = feature(persp, d.remove_pc, d.remove_sq, kb);
         const i16* wr = ft_row(rem);
-        const i32* pr = psqt_row(rem);
+        const i32* pr = psqt_row<PB>(rem);
         if (Forward)
         {
             subRows[ns++] = wr;
-            for (int b = 0; b < PsqtBuckets; ++b)
+            for (int b = 0; b < PB; ++b)
                 po[b] = pi[b] + pa[b] - ps[b] - pr[b];
         }
         else
         {
             addRows[na++] = wr;
-            for (int b = 0; b < PsqtBuckets; ++b)
+            for (int b = 0; b < PB; ++b)
                 po[b] = pi[b] + pa[b] + pr[b] - ps[b];
         }
     }
     else
-        for (int b = 0; b < PsqtBuckets; ++b)
+        for (int b = 0; b < PB; ++b)
             po[b] = pi[b] + pa[b] - ps[b];
 
     apply(ta.acc[persp], nullptr, fa.acc[persp], addRows, na, subRows, ns);
@@ -405,6 +419,7 @@ void step(const StateInfo* moved, const Accumulator& fa, Accumulator& ta, Color 
 
 constexpr int MaxWalkBack = 48;
 
+template<int PB>
 void update_accumulator(const Position& pos, Color persp) {
 
     StateInfo* cur = pos.state();
@@ -426,20 +441,20 @@ void update_accumulator(const Position& pos, Color persp) {
             // as Fairy-Stockfish does, so that siblings/later evaluations below this state can use
             // them instead of refreshing again. State n itself is the one the general moved to
             // (or the root), its features are those of the current board with the later moves undone.
-            refresh(pos, cur->acc, persp, kb);
+            refresh<PB>(pos, cur->acc, persp, kb);
             for (int i = 0; i < n; ++i)
-                step<false>(pos.state(i), pos.state(i)->acc, pos.state(i + 1)->acc, persp, kb);
+                step<false, PB>(pos.state(i), pos.state(i)->acc, pos.state(i + 1)->acc, persp, kb);
             return;
         }
         if (n >= MaxWalkBack)
         {
-            refresh(pos, cur->acc, persp, kb);
+            refresh<PB>(pos, cur->acc, persp, kb);
             return;
         }
     }
 
     for (int i = n - 1; i >= 0; --i)
-        step<true>(pos.state(i), pos.state(i + 1)->acc, pos.state(i)->acc, persp, kb);
+        step<true, PB>(pos.state(i), pos.state(i + 1)->acc, pos.state(i)->acc, persp, kb);
 }
 
 // ---- Network propagation -------------------------------------------------------------
@@ -672,15 +687,16 @@ inline int propagate(const Network& n, int bucket, const u8* x) {
 }
 
 // Layer-stack / PSQT bucket: 4 material buckets x 2 (the side to move wins the material count right now, komi
-// included), for nets trained that way (cb1l075 and later). -DNNUE_OLD_BUCKETS restores the 8 pure material buckets
-// that nets up to g6l075 were trained with.
+// included) x, for 16-stack nets, the side to move. -DNNUE_OLD_BUCKETS selects 8 pure material buckets for 8-stack
+// nets.
 inline int bucket_of(const Position& pos) {
-#ifndef NNUE_OLD_BUCKETS
-    const int material = std::min((popcount(pos.pieces()) - 1) * 4 / MaxPieces, 3);
-    return material + 4 * (pos.material_counting_result() > 0);
-#else
-    return std::min((popcount(pos.pieces()) - 1) * 8 / MaxPieces, 7);
+#ifdef NNUE_OLD_BUCKETS
+    if (net->buckets == 8)
+        return std::min((popcount(pos.pieces()) - 1) * 8 / MaxPieces, 7);
 #endif
+    const int material = std::min((popcount(pos.pieces()) - 1) * 4 / MaxPieces, 3);
+    return material + 4 * (pos.material_counting_result() > 0)
+         + int(pos.side_to_move()) * net->colourStride;
 }
 
 // psqt part for bucket b (C-style truncating division, as in FSF)
@@ -720,23 +736,28 @@ bool parse(const u8* data, usize size, Network& n, std::string& err) {
     }
     r.p += descLen;
 
-    if (!r.u32v(ftHash) || ftHash != FtHash || hash != FileHash)
+    if (!r.u32v(ftHash) || ftHash != FtHash || (hash != FileHash8 && hash != FileHash16))
     {
         err = "feature set mismatch (not the Janggi HalfKAv2 net";
         for (int l1 : {512, 1024})
-            if (ftHash == FtHashFor(l1))
+            if (ftHash == FtHashFor(l1) && l1 != FtHalfDims)
                 err += ", but it has FT width " + std::to_string(l1) + "; this binary is built for "
                      + std::to_string(FtHalfDims) + " (make nnue_l1=" + std::to_string(l1) + ")";
+        if (ftHash == FtHash)
+            err += ", unknown architecture hash";
         err += ")";
         return false;
     }
 
+    n.buckets      = hash == FileHash16 ? 16 : 8;
+    n.colourStride = hash == FileHash16 ? 8 : 0;
+
     r.read(n.ftBias, FtHalfDims);
     r.read(n.ftWeight, usize(FtInputDims) * FtHalfDims);
-    r.read(n.psqtWeight, usize(FtInputDims) * PsqtBuckets);
+    r.read(n.psqtWeight, usize(FtInputDims) * usize(n.buckets));
 
     std::vector<i8> tmp;
-    for (int b = 0; b < LayerStacks && r.ok; ++b)
+    for (int b = 0; b < n.buckets && r.ok; ++b)
     {
         Stack& L = n.stacks[b];
         u32    h = 0;
@@ -791,7 +812,7 @@ bool install(const u8* data, usize size, const std::string& name, std::string& e
         aligned_large_pages_free(net);
     net     = n;
     netName = name;
-    ++generation;
+    ++netGeneration;
     return true;
 }
 
@@ -801,7 +822,14 @@ bool loaded() { return net != nullptr; }
 
 const std::string& loaded_name() { return netName; }
 
-std::optional<std::string> load(const std::string& evalFile, const std::string& binaryDirectory) {
+u32 generation() { return netGeneration; }
+
+std::optional<std::string>
+load(const std::string& evalFile, const std::string& binaryDirectory, bool* ok) {
+
+    bool  dummy;
+    bool& success = ok ? *ok : dummy;
+    success       = false;
 
     std::string err;
     const std::string base = evalFile.substr(evalFile.find_last_of("/\\") == std::string::npos
@@ -809,13 +837,21 @@ std::optional<std::string> load(const std::string& evalFile, const std::string& 
                                                : evalFile.find_last_of("/\\") + 1);
 
 #if NNUE_HAVE_EMBEDDED
-    // 1. the embedded default network (when asked for by its plain default name)
-    if (evalFile == EvalFileDefaultName)
+    // 1. an embedded default network (when asked for by its plain default name)
+    const bool janggi = evalFile == EvalFileDefaultName;
+    if (janggi || evalFile == EvalFileModernName)
     {
-        if (net && netName == EvalFileDefaultName)
+        if (net && netName == evalFile && netSource == "embedded")
+        {
+            success = true;
             return std::nullopt;
-        if (!install(gEmbeddedNNUEData, usize(gEmbeddedNNUEEnd - gEmbeddedNNUEData), base, err))
+        }
+        const unsigned char* data = janggi ? gEmbeddedNNUEData : gEmbeddedModernData;
+        const unsigned char* end  = janggi ? gEmbeddedNNUEEnd : gEmbeddedModernEnd;
+        if (!install(data, usize(end - data), base, err))
             return "info string ERROR: cannot use the embedded network: " + err;
+        netSource = "embedded";
+        success   = true;
         return std::nullopt;
     }
 #endif
@@ -837,11 +873,12 @@ std::optional<std::string> load(const std::string& evalFile, const std::string& 
             continue;
         if (!install(buf.data(), buf.size(), base, err))
             return "info string ERROR: cannot use network " + path + ": " + err;
+        netSource = path;
+        success   = true;
         return "info string NNUE evaluation using " + path;
     }
 
-    return "info string ERROR: network file " + evalFile
-         + " not found, using the hand-crafted evaluation";
+    return "info string ERROR: network file " + evalFile + " not found";
 }
 
 bool applicable(const Position& pos) {
@@ -853,19 +890,20 @@ bool applicable(const Position& pos) {
     return true;
 }
 
-Value evaluate(const Position& pos, bool adjusted) {
+namespace {
 
-    assert(applicable(pos));
+template<int PB>
+Value evaluate_impl(const Position& pos, bool adjusted) {
 
-    update_accumulator(pos, WHITE);
-    update_accumulator(pos, BLACK);
+    update_accumulator<PB>(pos, WHITE);
+    update_accumulator<PB>(pos, BLACK);
 
 #ifdef NNUE_VERIFY
     for (Color pc : {WHITE, BLACK})
     {
         const int kb = T.kingBucket[pc][pos.king_square(pc)];
         alignas(64) i16 ref[FtHalfDims];
-        i32 rp[PsqtBuckets] = {};
+        i32 rp[PB] = {};
         std::memcpy(ref, net->ftBias, sizeof(ref));
         for (Square s = SQ_A1; s <= SQ_I10; ++s)
         {
@@ -873,7 +911,7 @@ Value evaluate(const Position& pos, bool adjusted) {
             if (p == NO_PIECE) continue;
             int idx = feature(pc, p, s, kb);
             for (int j = 0; j < FtHalfDims; ++j) ref[j] = i16(ref[j] + ft_row(idx)[j]);
-            for (int j = 0; j < PsqtBuckets; ++j) rp[j] += psqt_row(idx)[j];
+            for (int j = 0; j < PB; ++j) rp[j] += psqt_row<PB>(idx)[j];
         }
         if (std::memcmp(ref, pos.state()->acc.acc[pc], sizeof(ref)) || std::memcmp(rp, pos.state()->acc.psqt[pc], sizeof(rp)))
         {
@@ -898,6 +936,16 @@ Value evaluate(const Position& pos, bool adjusted) {
     return Value(sum / OutputScale);
 }
 
+}  // namespace
+
+Value evaluate(const Position& pos, bool adjusted) {
+
+    assert(applicable(pos));
+
+    return net->buckets == 16 ? evaluate_impl<16>(pos, adjusted)
+                              : evaluate_impl<8>(pos, adjusted);
+}
+
 std::string trace(const Position& pos) {
 
     std::ostringstream ss;
@@ -912,8 +960,7 @@ std::string trace(const Position& pos) {
         return ss.str();
     }
 
-    update_accumulator(pos, WHITE);
-    update_accumulator(pos, BLACK);
+    evaluate(pos, false);  // brings the accumulators up to date
     const Accumulator& a   = pos.state()->acc;
     const Color        stm = pos.side_to_move();
     const int          cur = bucket_of(pos);
@@ -922,7 +969,7 @@ std::string trace(const Position& pos) {
     transform(a, stm, x);
 
     ss << "NNUE network " << netName << " (internal units, side to move's point of view)\n";
-    for (int b = 0; b < LayerStacks; ++b)
+    for (int b = 0; b < net->buckets; ++b)
     {
         const int positional = propagate(*net, b, x);
         const int psqt       = psqt_part(a, stm, b);

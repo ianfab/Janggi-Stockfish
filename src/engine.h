@@ -87,6 +87,8 @@ class Engine {
     void set_ponderhit(bool);
     void search_clear();
     void set_rules(bool modern);
+    // (Re)loads the network according to the EvalFile and UCI_Variant options
+    std::optional<std::string> load_network();
 
     void set_on_update_no_moves(std::function<void(const InfoShort&)>&&);
     void set_on_update_full(std::function<void(const InfoFull&)>&&);
@@ -114,6 +116,8 @@ class Engine {
 
    private:
     const std::filesystem::path binaryDirectory;
+    // the network in use is the default of the rule set, not an explicit EvalFile
+    bool netFollowsVariant = true;
 
     NumaReplicationContext numaContext;
 

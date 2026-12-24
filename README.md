@@ -20,7 +20,7 @@ make -j build ARCH=x86-64-avx2
 ```
 
 `make help` lists the supported architectures and compilers.
-Nothing is downloaded: the default network is part of the repository and embedded into the binary.
+Nothing is downloaded: the default networks are part of the repository and embedded into the binary.
 
 ## Using the engine
 
@@ -43,6 +43,7 @@ Besides the UCI commands there are `d` (show the position), `eval`, `bench` and 
 
 The engine evaluates positions with an efficiently updatable neural network (NNUE) in the format of the
 Fairy-Stockfish Janggi networks, see [docs/NNUE.md](docs/NNUE.md).
+Each rule set has its own default network.
 Another network can be loaded with the option `EvalFile`. With `Use NNUE` set to false the engine uses a simple
 evaluation from material and piece-square tables.
 

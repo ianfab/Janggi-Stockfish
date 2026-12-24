@@ -181,6 +181,8 @@ class Position {
     bool pos_is_ok() const;
 
     void copy_state_infos(const Position& other);
+    // Forget the NNUE accumulators of all states (after another network was loaded)
+    void invalidate_accumulators();
 
     void put_piece(Piece pc, Square s);
     void remove_piece(Square s);

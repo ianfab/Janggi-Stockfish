@@ -14,7 +14,7 @@ import numpy as np
 VERSION = 0x7AF32F20
 NFILES, NRANKS, NSQ = 9, 10, 90
 HALF = int(os.environ.get('NNUE_L1', 512))   # TransformedFeatureDimensions (512 default; NNUE_L1=1024 for the wide net)
-PSQT_BUCKETS = LAYER_STACKS = 8
+PSQT_BUCKETS = LAYER_STACKS = 8  # load_net sets 16 for nets with arch hash ^ 0x4B303316
 KING_SQUARES = 9           # palace squares
 PIECE_IDX = 13 * NSQ       # 2*6 non-king piece kinds + 1 king kind, times 90 squares
 DIMS = KING_SQUARES * PIECE_IDX   # 10530
@@ -54,7 +54,9 @@ def load_net(path):
     assert ver == VERSION, hex(ver)
     desc = b[p:p + dlen].decode(); p += dlen
     ft_hash, net_hash, total = _hash_layers()
-    assert hsh == total, (hex(hsh), hex(total))
+    global PSQT_BUCKETS, LAYER_STACKS
+    assert hsh in (total, total ^ 0x4B303316), (hex(hsh), hex(total))
+    PSQT_BUCKETS = LAYER_STACKS = 16 if hsh != total else 8
     # feature transformer
     (h,) = struct.unpack_from('<I', b, p); p += 4
     assert h == ft_hash, hex(h)

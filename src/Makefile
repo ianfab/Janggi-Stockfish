@@ -1221,12 +1221,14 @@ universalclean:
 	@rm -rf "$(TEMP_DIR)"
 	@rm -f universal/network_dump.inc
 
-# The network ($(NET_FILE)) is committed to the repository and embedded into the
+# The networks ($(NET_FILE), $(NET_FILE_MODERN)) are committed to the repository and embedded into the
 # binary, so nothing is downloaded. The target is kept so that scripts calling
 # 'make net' keep working.
 net:
-	@test -f $(NET_FILE) || { echo "Missing network file $(NET_FILE)"; exit 1; }
-	@echo "Using the network $(NET_FILE) from the repository (nothing to download)."
+	@for f in $(NET_FILE) $(NET_FILE_MODERN); do \
+		test -f $$f || { echo "Missing network file $$f"; exit 1; }; \
+		echo "Using the network $$f from the repository (nothing to download)."; \
+	done
 
 format:
 	$(CLANG-FORMAT) -i $(SRCS) $(OTHER_SRCS) $(HEADERS) -style=file
@@ -1402,22 +1404,27 @@ compile_cmd = $(strip $(CXX) $(CPPFLAGS) $(CXXFLAGS) $(git_metadata)) $(1) -c -o
 misc.o: git_metadata := $(if $(GIT_SHA),-DGIT_SHA=$(GIT_SHA)) $(if $(GIT_DATE),-DGIT_DATE=$(GIT_DATE)) $(if $(GIT_DIFFINDEX),-DGIT_DIFFINDEX=$(GIT_DIFFINDEX))
 misc.o: compile_date := $(COMPILER_DATE)
 
-# The default network is embedded into nnue.o with .incbin (no download needed)
+# The default networks (NET_FILE for janggi, NET_FILE_MODERN for janggimodern) are embedded into nnue.o
+# with .incbin (no download needed)
 # nnue_l1=1024 builds the 1024-wide feature transformer variant (default 512); such a binary embeds
 # no net unless one is given with net=<file in src/>, otherwise load it with EvalFile.
-NET_FILE = janggi-fsfhka9x10-j08a-20261204-ae450051.nnue
+NET_FILE = janggi-fsfhka9x10-k03a-20261223-ca9e72a9.nnue
+NET_FILE_MODERN = janggi-fsfhka9x10-j08a-20261204-ae450051.nnue
 ifneq ($(nnue_l1),)
 CXXFLAGS += -DNNUE_L1=$(nnue_l1)
 ifeq ($(net),)
 CXXFLAGS += -DNNUE_EMBEDDING_OFF
 NET_FILE =
-else
-NET_FILE = janggi-fsfhka9x10-j08a-20261204-ae450051.nnue
+NET_FILE_MODERN =
 endif
 endif
 ifneq ($(NET_FILE),)
 nnue.o: $(NET_FILE)
 CXXFLAGS += '-DNNUE_DEFAULT_NET="$(NET_FILE)"'
+endif
+ifneq ($(NET_FILE_MODERN),)
+nnue.o: $(NET_FILE_MODERN)
+CXXFLAGS += '-DNNUE_MODERN_NET="$(NET_FILE_MODERN)"'
 endif
 CXXFLAGS += -DNNUE_EMBED_DIR=$(CURDIR)
 

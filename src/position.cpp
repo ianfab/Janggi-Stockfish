@@ -1118,6 +1118,11 @@ void Position::copy_state_infos(const Position& other) {
     st       = &stateInfos[stateIdx];
 }
 
+void Position::invalidate_accumulators() {
+    for (StateInfo& s : stateInfos)
+        s.acc.computed[WHITE] = s.acc.computed[BLACK] = false;
+}
+
 // Performs some consistency checks for the position object and raise an assert
 // if something wrong is detected. This is meant to be helpful when debugging.
 bool Position::pos_is_ok() const {

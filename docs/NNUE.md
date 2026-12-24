@@ -37,6 +37,9 @@ three features. A pass changes none.
 The stack also selects the PSQT bucket. With `n` pieces on the board, generals included:
 
 * 8 stacks: `min((n - 1) / 8, 3)`, plus 4 if the side to move would win by counting
+* 16 stacks: as with 8 stacks, plus 8 if Black is to move
+
+The number of stacks is recognised by the hash in the header of the file.
 
 ## File
 

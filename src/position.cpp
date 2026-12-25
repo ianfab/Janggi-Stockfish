@@ -247,6 +247,8 @@ std::optional<PositionSetError> Position::set(const std::string& fenStr) {
     }
 
     set_state();
+    std::fill(std::begin(keyFilter), std::end(keyFilter), 0);
+    ++key_filter(st->key);
 
     assert(pos_is_ok());
     return std::nullopt;
@@ -727,15 +729,16 @@ void Position::do_move(Move m, bool givesCheck) {
     // occurrence of the same position, negative in the 3-fold case, or zero
     // if the position was not repeated.
     st->repetition = 0;
-    for (int i = 4; i <= st->repWindow; i += 2)
-    {
-        const StateInfo* stp = prev_state(i);
-        if (stp->key == st->key)
+    if (key_filter(k)++)
+        for (int i = 4; i <= st->repWindow; i += 2)
         {
-            st->repetition = stp->repetition ? -i : i;
-            break;
+            const StateInfo* stp = prev_state(i);
+            if (stp->key == k)
+            {
+                st->repetition = stp->repetition ? -i : i;
+                break;
+            }
         }
-    }
 
     assert(pos_is_ok());
 }
@@ -759,6 +762,7 @@ void Position::undo_move(Move m) {
             put_piece(st->capturedPiece, to);
     }
 
+    --key_filter(st->key);
     stateIdx = (stateIdx - 1) & (MAX_HIST - 1);
     st       = &stateInfos[stateIdx];
     --gamePly;
@@ -792,6 +796,7 @@ void Position::do_null_move(bool realPass) {
     st->pliesFromNull = previousSt->pliesFromNull + 1;
     st->lazyValid           = 0;
     ++st->rule50;
+    ++key_filter(st->key);
 
     sideToMove = ~sideToMove;
 }
@@ -800,6 +805,7 @@ void Position::undo_null_move() {
 
     assert(!checkers());
 
+    --key_filter(st->key);
     stateIdx   = (stateIdx - 1) & (MAX_HIST - 1);
     st         = &stateInfos[stateIdx];
     sideToMove = ~sideToMove;
@@ -1044,6 +1050,7 @@ bool Position::is_game_end_full(Value& result, int ply) const {
 
 void Position::copy_state_infos(const Position& other) {
     std::memcpy(stateInfos, other.stateInfos, sizeof(stateInfos));
+    std::memcpy(keyFilter, other.keyFilter, sizeof(keyFilter));
     stateIdx = other.stateIdx;
     st       = &stateInfos[stateIdx];
 }

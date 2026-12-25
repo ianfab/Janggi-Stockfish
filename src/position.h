@@ -263,6 +263,11 @@ class Position {
     Key adjust_key50(Key k) const;
 
 
+    // Number of positions on the current line per hash of their key, to skip the repetition
+    // scan if no earlier position can have the same key
+    static constexpr usize KeyFilterSize = 1024;
+    u16& key_filter(Key k) { return keyFilter[k & (KeyFilterSize - 1)]; }
+
     // Data members
     std::array<Piece, SQUARE_NB>        board;
     std::array<Bitboard, PIECE_TYPE_NB> byTypeBB;
@@ -275,6 +280,7 @@ class Position {
     Color      sideToMove;
     u16        stateIdx;
     StateInfo* st;
+    u16        keyFilter[KeyFilterSize];
     mutable StateInfo stateInfos[MAX_HIST];
     mutable Eval::NNUE::RefreshCache refreshCache;
 };

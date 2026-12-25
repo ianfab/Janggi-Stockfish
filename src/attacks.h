@@ -90,13 +90,29 @@ inline Square first_blocker(Bitboard b) {
     return D < 2 ? lsb(b) : msb(b);
 }
 
+// All squares up to and including the lowest one of b, the whole board if b is empty.
+// b ^ (b - 1) on 64-bit halves, for the same reason as pop_lsb()
+inline Bitboard up_to_lsb(Bitboard b) {
+    const u64 lo = u64(b), hi = u64(b >> 64);
+    return (Bitboard(hi ^ (hi - (lo == 0))) << 64) | (lo ^ (lo - 1));
+}
+
+// The highest square of b, or a1 if b is empty (rays 2 and 3 are empty there)
+inline Square msb_or_a1(Bitboard b) {
+    const u64 lo = u64(b), hi = u64(b >> 64);
+    const int l = 63 ^ __builtin_clzll(lo | 1), h = 127 ^ __builtin_clzll(hi | 1);
+    return Square(hi ? h : l);
+}
+
+// The ray up to and including the first blocker, without branches: how far a ray goes
+// is hard to predict
 template<int D>
 inline Bitboard ray_attack(Square s, Bitboard occupied) {
-    Bitboard r = RayBB[D][s];
-    Bitboard b = r & occupied;
-    if (!b)
-        return r;
-    return r ^ RayBB[D][first_blocker<D>(b)];
+    const Bitboard r = RayBB[D][s];
+    if constexpr (D < 2)
+        return r & up_to_lsb(r & occupied);
+    else
+        return r ^ RayBB[D][msb_or_a1(r & occupied)];
 }
 
 // Rook attacks along ranks and files only
@@ -129,17 +145,22 @@ inline Bitboard rook_attacks_bb(Square s, Bitboard occupied) {
 
 template<int D>
 inline Bitboard cannon_ray_attack(Square s, Bitboard occupied, Bitboard cannons) {
-    Bitboard b = RayBB[D][s] & occupied;
-    if (!b)
-        return 0;
-    Square screen = first_blocker<D>(b);
-    if (cannons & screen)  // a cannon can never be jumped
-        return 0;
-    Bitboard r2 = RayBB[D][screen];
-    Bitboard b2 = r2 & occupied;
-    if (!b2)
-        return r2;
-    return r2 ^ RayBB[D][first_blocker<D>(b2)];
+    const Bitboard r = RayBB[D][s], b = r & occupied;
+    if constexpr (D < 2)
+    {
+        const Bitboard screen = up_to_lsb(b);
+        if (b & screen & cannons)  // a cannon can never be jumped
+            return 0;
+        return r & ~screen & up_to_lsb(b & ~screen);
+    }
+    else
+    {
+        const Square screen = msb_or_a1(b);
+        if (b & cannons & screen)
+            return 0;
+        const Bitboard r2 = RayBB[D][screen];
+        return r2 ^ RayBB[D][msb_or_a1(r2 & occupied)];
+    }
 }
 
 // Squares a Janggi cannon on s can move to or capture on, ignoring the colour of

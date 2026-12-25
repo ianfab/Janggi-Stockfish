@@ -296,11 +296,9 @@ void Position::set_state() const {
 
 // The two squares are on the same file with no piece between them
 sf_always_inline static bool facing(Square a, Square b, Bitboard occupied) {
-    if (file_of(a) != file_of(b))
-        return false;
-    Square lo = std::min(a, b), hi = std::max(a, b);
-    Bitboard between = (Attacks::RayBB[Attacks::DIR_N][lo] ^ Attacks::RayBB[Attacks::DIR_N][hi]) & ~square_bb(hi);
-    return !(between & occupied);
+    const Square   lo = std::min(a, b), hi = std::max(a, b);
+    const Bitboard up = Attacks::RayBB[Attacks::DIR_N][lo];
+    return (up & hi) && !(up & occupied & (square_bb(hi) - 1));
 }
 
 sf_always_inline bool Position::kings_facing(Bitboard occupied) const {

@@ -120,8 +120,6 @@ class Position {
     int count(Color c) const;
     template<PieceType Pt>
     int count() const;
-    template<PieceType Pt>
-    Square square(Color c) const;
     Square king_square(Color c) const;
 
     // Checking
@@ -247,6 +245,7 @@ class Position {
     std::array<Bitboard, COLOR_NB>      byColorBB;
 
     int        pieceCount[PIECE_NB];
+    Square     lastSquare[PIECE_NB];  // where a piece of this kind was put last: exact for the kings only
     int        gamePly;
     Color      sideToMove;
     u16        stateIdx;
@@ -294,13 +293,12 @@ inline int Position::count() const {
     return count<Pt>(WHITE) + count<Pt>(BLACK);
 }
 
-template<PieceType Pt>
-inline Square Position::square(Color c) const {
-    assert(count<Pt>(c) == 1);
-    return lsb(pieces(c, Pt));
+// There is exactly one king per side and it is never captured, so the square it was put on last is its square
+inline Square Position::king_square(Color c) const {
+    const Piece king = make_piece(c, KING);
+    assert(pieceCount[king] == 1 && board[lastSquare[king]] == king);
+    return lastSquare[king];
 }
-
-inline Square Position::king_square(Color c) const { return square<KING>(c); }
 
 inline Bitboard Position::attackers_to(Square s) const {
     const Bitboard cannons = pieces(CANNON);
@@ -365,7 +363,8 @@ inline bool Position::capture_stage(Move m) const { return capture(m); }
 inline Piece Position::captured_piece() const { return st->capturedPiece; }
 
 inline void Position::put_piece(Piece pc, Square s) {
-    board[s] = pc;
+    board[s]       = pc;
+    lastSquare[pc] = s;
     byTypeBB[ALL_PIECES] |= byTypeBB[type_of(pc)] |= s;
     byColorBB[color_of(pc)] |= s;
     pieceCount[pc]++;
@@ -388,8 +387,9 @@ inline void Position::move_piece(Square from, Square to) {
     byTypeBB[ALL_PIECES] ^= fromTo;
     byTypeBB[type_of(pc)] ^= fromTo;
     byColorBB[color_of(pc)] ^= fromTo;
-    board[from] = NO_PIECE;
-    board[to]   = pc;
+    board[from]    = NO_PIECE;
+    board[to]      = pc;
+    lastSquare[pc] = to;
 }
 
 inline void Position::do_move(Move m) { do_move(m, gives_check(m)); }

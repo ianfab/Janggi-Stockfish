@@ -200,6 +200,7 @@ struct Tables {
 
 const Tables T;
 
+#if defined(USE_AVX2) && !defined(USE_AVX512)
 // For every 8-bit mask the indices of its set bits (padded), for branchless compaction
 struct NnzTable {
     alignas(16) u16 idx[256][8];
@@ -218,6 +219,7 @@ struct NnzTable {
     }
 };
 const NnzTable NT;
+#endif
 
 inline int feature(Color persp, Piece pc, Square s, int kb) {
     return T.feat[persp][pc][s] + kb;
@@ -466,6 +468,22 @@ void update_accumulator(const Position& pos, Color persp) {
 
 // ---- Network propagation -------------------------------------------------------------
 
+// Input of a layer stack: the clipped ReLU output of the feature transformer, [side to move, opponent],
+// and in the SIMD builds the indices of its non-zero 4-byte chunks (it is very sparse)
+#if defined(USE_AVX512)
+using NnzIndex = u32;  // as written by vpcompressd
+#else
+using NnzIndex = u16;
+#endif
+
+struct Input {
+    alignas(64) u8 x[L0In];
+#if defined(USE_AVX512) || defined(USE_AVX2)
+    alignas(64) NnzIndex idx[L0In / 4 + 16];  // the last store may write past the last index
+    int n;
+#endif
+};
+
 inline u32 load32(const u8* p) {
     u32 v;
     std::memcpy(&v, p, 4);
@@ -482,30 +500,12 @@ inline __m512i dpbusd(__m512i acc, __m512i a, __m512i b) {
     #endif
 }
 
-// Indices of the non-zero 4-byte input chunks (the clipped ReLU output is very sparse)
-inline int find_nnz(const u8* x, u16* idx) {
-    int n = 0;
-    for (int i = 0; i < L0In / 4; i += 16)
-    {
-        const __m512i  v = _mm512_load_si512(x + 4 * i);
-        const unsigned m = _mm512_test_epi32_mask(v, v);
-        for (int h = 0; h < 2; ++h)
-        {
-            const unsigned mb = (m >> (8 * h)) & 0xFF;
-            const __m128i  t  = _mm_load_si128(reinterpret_cast<const __m128i*>(NT.idx[mb]));
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(idx + n),
-                             _mm_add_epi16(t, _mm_set1_epi16(short(i + 8 * h))));
-            n += NT.count[mb];
-        }
-    }
-    return n;
-}
-
 // out[16] = b0 + W0 . x  (1024 inputs)
-inline void fc0(const Stack& L, const u8* x, i32* out) {
-    alignas(64) u16 idx[L0In / 4 + 8];
-    const int       n = find_nnz(x, idx);
-    const __m512i* W = reinterpret_cast<const __m512i*>(L.w0);
+inline void fc0(const Stack& L, const Input& in, i32* out) {
+    const u8*       x   = in.x;
+    const NnzIndex* idx = in.idx;
+    const int       n   = in.n;
+    const __m512i*  W   = reinterpret_cast<const __m512i*>(L.w0);
     __m512i a0 = _mm512_load_si512(L.b0), a1 = _mm512_setzero_si512(), a2 = a1, a3 = a1;
     int i = 0;
     for (; i + 4 <= n; i += 4)
@@ -544,25 +544,10 @@ inline __m256i dpbusd(__m256i acc, __m256i a, __m256i b) {
     #endif
 }
 
-inline int find_nnz(const u8* x, u16* idx) {
-    int n = 0;
-    for (int i = 0; i < L0In / 4; i += 8)
-    {
-        const __m256i v = _mm256_load_si256(reinterpret_cast<const __m256i*>(x + 4 * i));
-        // chunks are non-negative as int32 (all bytes <= 127)
-        const unsigned m = unsigned(_mm256_movemask_ps(
-          _mm256_castsi256_ps(_mm256_cmpgt_epi32(v, _mm256_setzero_si256()))));
-        const __m128i t = _mm_load_si128(reinterpret_cast<const __m128i*>(NT.idx[m]));
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(idx + n),
-                         _mm_add_epi16(t, _mm_set1_epi16(short(i))));
-        n += NT.count[m];
-    }
-    return n;
-}
-
-inline void fc0(const Stack& L, const u8* x, i32* out) {
-    alignas(64) u16 idx[L0In / 4 + 8];
-    int             n = find_nnz(x, idx);
+inline void fc0(const Stack& L, const Input& in, i32* out) {
+    const u8*       x   = in.x;
+    const NnzIndex* idx = in.idx;
+    const int       n   = in.n;
     // 64-byte weight rows addressed by byte pointer: keeps the index math (zero-extend, shift) to a minimum
     const u8* W  = reinterpret_cast<const u8*>(L.w0);
     __m256i a0 = _mm256_load_si256(reinterpret_cast<const __m256i*>(L.b0));
@@ -610,7 +595,8 @@ inline void fc1(const Stack& L, const u8* h, i32* out) {
 
 #else  // generic
 
-inline void fc0(const Stack& L, const u8* x, i32* out) {
+inline void fc0(const Stack& L, const Input& in, i32* out) {
+    const u8* x = in.x;
     for (int o = 0; o < L0Out; ++o)
         out[o] = L.b0[o];
     for (int i = 0; i < L0In / 4; ++i)
@@ -646,31 +632,67 @@ inline void fc1(const Stack& L, const u8* h, i32* out) {
 
 #endif
 
-// Clipped ReLU feature transformer output: [side to move, opponent], 2 * FtHalfDims bytes
-inline void transform(const Accumulator& a, Color stm, u8* x) {
+// Fills the layer stack input from the accumulator. The non-zero chunks are found in the same pass,
+// from the register that holds the 8 or 16 chunks just produced.
+inline void transform(const Accumulator& a, Color stm, Input& in) {
+#if defined(USE_AVX512)
+    const __m512i zero  = _mm512_setzero_si512();
+    const __m512i order = _mm512_setr_epi64(0, 2, 4, 6, 1, 3, 5, 7);  // undoes the lane interleaving of packs
+    const __m512i step  = _mm512_set1_epi32(16);
+    __m512i       base  = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+    int           n     = 0;
+#elif defined(USE_AVX2)
+    const __m256i zero  = _mm256_setzero_si256();
+    const __m128i step  = _mm_set1_epi16(8);
+    __m128i       base  = _mm_setzero_si128();
+    int           n     = 0;
+#endif
     for (int p = 0; p < 2; ++p)
     {
-        const i16* in = a.acc[p == 0 ? stm : ~stm];
-        u8*        o  = x + p * FtHalfDims;
-#if defined(USE_AVX2)
+        const i16* acc = a.acc[p == 0 ? stm : ~stm];
+        u8*        o   = in.x + p * FtHalfDims;
         // saturating pack to int8 clamps to [-128, 127]; max with 0 gives the clipped ReLU
+#if defined(USE_AVX512)
+        for (int j = 0; j < FtHalfDims; j += 64)
+        {
+            const __m512i lo = _mm512_load_si512(acc + j);
+            const __m512i hi = _mm512_load_si512(acc + j + 32);
+            const __m512i r  = _mm512_permutexvar_epi64(
+              order, _mm512_max_epi8(_mm512_packs_epi16(lo, hi), zero));
+            _mm512_store_si512(o + j, r);
+            const __mmask16 m = _mm512_test_epi32_mask(r, r);
+            _mm512_storeu_si512(in.idx + n, _mm512_maskz_compress_epi32(m, base));
+            n    += _mm_popcnt_u32(m);
+            base  = _mm512_add_epi32(base, step);
+        }
+#elif defined(USE_AVX2)
         for (int j = 0; j < FtHalfDims; j += 32)
         {
-            const __m256i lo = _mm256_load_si256(reinterpret_cast<const __m256i*>(in + j));
-            const __m256i hi = _mm256_load_si256(reinterpret_cast<const __m256i*>(in + j + 16));
-            __m256i       r  = _mm256_max_epi8(_mm256_packs_epi16(lo, hi), _mm256_setzero_si256());
-            r                = _mm256_permute4x64_epi64(r, 0xD8);
+            const __m256i lo = _mm256_load_si256(reinterpret_cast<const __m256i*>(acc + j));
+            const __m256i hi = _mm256_load_si256(reinterpret_cast<const __m256i*>(acc + j + 16));
+            const __m256i r  = _mm256_permute4x64_epi64(
+              _mm256_max_epi8(_mm256_packs_epi16(lo, hi), zero), 0xD8);
             _mm256_store_si256(reinterpret_cast<__m256i*>(o + j), r);
+            // chunks are non-negative as int32 (all bytes <= 127)
+            const unsigned m =
+              unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(r, zero))));
+            const __m128i t = _mm_load_si128(reinterpret_cast<const __m128i*>(NT.idx[m]));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(in.idx + n), _mm_add_epi16(t, base));
+            n    += NT.count[m];
+            base  = _mm_add_epi16(base, step);
         }
 #else
         for (int j = 0; j < FtHalfDims; ++j)
-            o[j] = u8(std::clamp<int>(in[j], 0, 127));
+            o[j] = u8(std::clamp<int>(acc[j], 0, 127));
 #endif
     }
+#if defined(USE_AVX512) || defined(USE_AVX2)
+    in.n = n;
+#endif
 }
 
 // Runs layer stack 'bucket' and returns the positional output (raw int32 sum)
-inline int propagate(const Network& n, int bucket, const u8* x) {
+inline int propagate(const Network& n, int bucket, const Input& in) {
 
     const Stack& L = n.stacks[bucket];
 
@@ -679,7 +701,7 @@ inline int propagate(const Network& n, int bucket, const u8* x) {
     alignas(64) u8  h1[L1In];
     alignas(64) u8  h2[L2In];
 
-    fc0(L, x, t0);
+    fc0(L, in, t0);
     for (int i = 0; i < L0Out; ++i)
         h1[i] = u8(std::clamp(t0[i] >> WeightScaleBits, 0, 127));
 
@@ -931,10 +953,10 @@ Value evaluate_impl(const Position& pos, bool adjusted) {
     const Color        stm = pos.side_to_move();
     const int          b   = bucket_of(pos);
 
-    alignas(64) u8 x[L0In];
-    transform(a, stm, x);
+    Input in;
+    transform(a, stm, in);
 
-    const int positional = propagate(*net, b, x);
+    const int positional = propagate(*net, b, in);
     const int psqt       = psqt_part(a, stm, b);
 
     const int ent = 0;
@@ -972,13 +994,13 @@ std::string trace(const Position& pos) {
     const Color        stm = pos.side_to_move();
     const int          cur = bucket_of(pos);
 
-    alignas(64) u8 x[L0In];
-    transform(a, stm, x);
+    Input in;
+    transform(a, stm, in);
 
     ss << "NNUE network " << netName << " (internal units, side to move's point of view)\n";
     for (int b = 0; b < net->buckets; ++b)
     {
-        const int positional = propagate(*net, b, x);
+        const int positional = propagate(*net, b, in);
         const int psqt       = psqt_part(a, stm, b);
         ss << "NNUE bucket " << b << " psqt " << psqt / OutputScale << " positional "
            << positional / OutputScale << " total " << (psqt + positional) / OutputScale

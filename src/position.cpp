@@ -266,8 +266,7 @@ void Position::set_state() const {
     st->dirtyPiece.pc                 = NO_PIECE;
     st->dirtyPiece.remove_sq          = SQ_NONE;
     st->acc.computed[WHITE] = st->acc.computed[BLACK] = false;
-    st->threats[ALL_PIECES]           = 0;
-    st->dangerValid                   = 0;
+    st->lazyValid                     = 0;
 
     for (Bitboard b = pieces(); b;)
     {
@@ -477,7 +476,7 @@ void Position::compute_king_danger(Color c) const {
 
     st->blockFrom[c] = from;
     st->dangerTo[c]  = to;
-    st->dangerValid |= 1 << c;
+    st->lazyValid |= 1 << c;
 }
 
 void Position::compute_threats() const {
@@ -503,6 +502,7 @@ void Position::compute_threats() const {
     add(KING, [&](Square s) { return Attacks::PalaceStepBB[s]; });
 
     st->threats[ALL_PIECES] = all;
+    st->lazyValid |= StateInfo::ThreatsValid;
 }
 
 // Does the king of the side to move (or the king that would result after moving)
@@ -716,8 +716,7 @@ void Position::do_move(Move m, bool givesCheck) {
     st->checkersBB = givesCheck ? attackers_to(king_square(them), pieces(), us, pieces(CANNON)) : 0;
     assert(givesCheck == bool(st->checkersBB));
 
-    st->threats[ALL_PIECES] = 0;
-    st->dangerValid         = 0;
+    st->lazyValid           = 0;
     st->bikjang             = GameRules.bikjang && kings_facing(pieces());
 
     // Calculate the repetition info. It is the ply distance from the previous
@@ -787,8 +786,7 @@ void Position::do_null_move(bool realPass) {
     st->repetition    = 0;
     st->repWindow     = 0;
     st->pliesFromNull = previousSt->pliesFromNull + 1;
-    st->threats[ALL_PIECES] = 0;
-    st->dangerValid         = 0;
+    st->lazyValid           = 0;
     ++st->rule50;
 
     sideToMove = ~sideToMove;

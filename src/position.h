@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cassert>
+#include <cstddef>
 #include <iosfwd>
 #include <optional>
 #include <stdexcept>
@@ -56,6 +57,8 @@ extern Rules GameRules;
 
 struct alignas(64) StateInfo {
 
+    static constexpr u8 ThreatsValid = 4;
+
     // Copied when making a move
     Key   pawnKey;
     Key   nonPawnKey[COLOR_NB];
@@ -64,24 +67,27 @@ struct alignas(64) StateInfo {
     u16   repWindow;                  // number of previous plies that can still repeat
     u16   pliesFromNull;              // plies since the last null move (or the start)
 
-    // Not copied when making a move (will be recomputed anyhow)
+    // Not copied when making a move (will be recomputed anyhow). The first cache line ends
+    // with 'repetition' and holds all that is_game_end() and the repetition scan read.
     Key        key;
-    Move       move;     // the move that led to this position
+    Move       move;           // the move that led to this position
+    Piece      capturedPiece;
+    DirtyPiece dirtyPiece;     // pieces changed by the last move (pc == NO_PIECE: null move)
+    u8         lazyValid;      // bit c: blockFrom[c] and dangerTo[c] are up to date, bit 2: threats
+    bool       bikjang;        // the two kings face each other on an open file
+    bool       pass;           // the move that led here was a pass
+    bool       noPrev;         // no predecessor state to update the accumulator from
+    int        repetition;
     Bitboard   checkersBB;
     Bitboard   threats[PIECE_TYPE_NB];
-    Bitboard   blockFrom[COLOR_NB];   // lazily computed, see Position::compute_king_danger()
+    Bitboard   blockFrom[COLOR_NB];  // see Position::compute_king_danger()
     Bitboard   dangerTo[COLOR_NB];
-    u8         dangerValid;           // bit c set: kingDanger[c] is up to date
-    Piece      capturedPiece;
-    int        repetition;
-    bool       bikjang;  // the two kings face each other on an open file
-    bool       pass;     // the move that led here was a pass
-    bool       noPrev;   // no predecessor state to update the accumulator from
-    DirtyPiece dirtyPiece;  // pieces changed by the last move (pc == NO_PIECE: null move)
 
     // NNUE accumulator, computed lazily (see nnue.cpp)
     Eval::NNUE::Accumulator acc;
 };
+
+static_assert(offsetof(StateInfo, checkersBB) == 64, "StateInfo: hot fields exceed the first cache line");
 
 // This error should be used whenever a position is suspected to be unsupported
 // by the engine. In particular positions that may cause hard errors like segmentation fault.
@@ -199,7 +205,7 @@ class Position {
     void check_masks(Bitboard direct[PIECE_TYPE_NB], Bitboard& blockFrom, Bitboard& dangerTo) const {
         const Color    us   = sideToMove;
         const Square   ksq  = king_square(~us);
-        if (!(st->dangerValid & (1 << ~us)))
+        if (!(st->lazyValid & (1 << ~us)))
             compute_king_danger(~us);
         blockFrom = st->blockFrom[~us];
         dangerTo  = st->dangerTo[~us];
@@ -231,7 +237,7 @@ class Position {
       Square s, Bitboard occupied, Color c, bool withCannons, PieceType& pt) const;
     // Can the move from -> to change the attackers of the king of colour c?
     bool king_may_change(Color c, Square from, Square to) const {
-        if (!(st->dangerValid & (1 << c)))
+        if (!(st->lazyValid & (1 << c)))
             compute_king_danger(c);
         return (st->blockFrom[c] & from) || (st->dangerTo[c] & to);
     }
@@ -241,7 +247,7 @@ class Position {
     // For move generation: if no check and no bikjang, a non-king move from a square
     // outside blockFrom to a square outside dangerTo is legal without further tests.
     void legality_masks(Bitboard& blockFrom, Bitboard& dangerTo) const {
-        if (!(st->dangerValid & (1 << sideToMove)))
+        if (!(st->lazyValid & (1 << sideToMove)))
             compute_king_danger(sideToMove);
         blockFrom = st->blockFrom[sideToMove];
         dangerTo  = st->dangerTo[sideToMove];
@@ -326,7 +332,7 @@ inline Bitboard Position::attackers_to(Square s) const {
 
 // Squares attacked by the opponent's pieces of type pt, with our king taken off the board
 inline Bitboard Position::threats_by(PieceType pt) const {
-    if (!st->threats[ALL_PIECES])
+    if (!(st->lazyValid & StateInfo::ThreatsValid))
         compute_threats();
     return st->threats[pt];
 }

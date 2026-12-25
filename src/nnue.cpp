@@ -438,10 +438,13 @@ void update_accumulator(const Position& pos, Color persp) {
     const int kb = T.kingBucket[persp][pos.king_square(persp)];
     assert(kb >= 0);
 
-    // Walk back to the most recent state with a usable accumulator
+    // Walk back to the most recent state with a usable accumulator; st[i] is pos.state(i)
+    StateInfo* st[MaxWalkBack + 1];
+    st[0] = cur;
     int n = 0;
-    for (const StateInfo* s = cur;; s = pos.state(++n))
+    for (;; st[n + 1] = pos.state(n + 1), ++n)
     {
+        const StateInfo* s = st[n];
         if (s->acc.computed[persp])
             break;
         if (s->noPrev || moves_general(s, persp))
@@ -452,7 +455,7 @@ void update_accumulator(const Position& pos, Color persp) {
             // (or the root), its features are those of the current board with the later moves undone.
             refresh<PB>(pos, cur->acc, persp, kb);
             for (int i = 0; i < n; ++i)
-                step<false, PB>(pos.state(i), pos.state(i)->acc, pos.state(i + 1)->acc, persp, kb);
+                step<false, PB>(st[i], st[i]->acc, st[i + 1]->acc, persp, kb);
             return;
         }
         if (n >= MaxWalkBack)
@@ -463,7 +466,7 @@ void update_accumulator(const Position& pos, Color persp) {
     }
 
     for (int i = n - 1; i >= 0; --i)
-        step<true, PB>(pos.state(i), pos.state(i + 1)->acc, pos.state(i)->acc, persp, kb);
+        step<true, PB>(st[i], st[i + 1]->acc, st[i]->acc, persp, kb);
 }
 
 // ---- Network propagation -------------------------------------------------------------

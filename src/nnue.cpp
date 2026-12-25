@@ -351,15 +351,18 @@ void refresh(const Position& pos, Accumulator& a, Color persp, int kb) {
     assert(na <= 32 + 2 && ns <= 32 + 2);
 
     apply(e.acc, a.acc[persp], e.acc, addRows, na, subRows, ns);
+    i32 psqt[PB];  // a local, so that the compiler need not check for overlap with the rows
+    std::memcpy(psqt, e.psqt, sizeof(psqt));
     for (int k = 0; k < na; ++k)
         for (int b = 0; b < PB; ++b)
-            e.psqt[b] += addPs[k][b];
+            psqt[b] += addPs[k][b];
     for (int k = 0; k < ns; ++k)
         for (int b = 0; b < PB; ++b)
-            e.psqt[b] -= subPs[k][b];
+            psqt[b] -= subPs[k][b];
+    std::memcpy(e.psqt, psqt, sizeof(psqt));
     std::memcpy(e.board, cur, sizeof(e.board));
 
-    std::memcpy(a.psqt[persp], e.psqt, PB * sizeof(i32));
+    std::memcpy(a.psqt[persp], psqt, sizeof(psqt));
     a.computed[persp] = true;
 }
 

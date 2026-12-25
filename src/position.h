@@ -132,7 +132,6 @@ class Position {
     // Attacks to/from a given square
     Bitboard attackers_to(Square s) const;
     Bitboard attackers_to(Square s, Bitboard occupied, Color c, Bitboard cannons) const;
-    Bitboard xattacks_by(PieceType pt, Color c, Bitboard occupied) const;
     Bitboard threats_by(PieceType pt) const;
 
     // Properties of moves
@@ -308,28 +307,7 @@ inline Bitboard Position::attackers_to(Square s) const {
     return attackers_to(s, pieces(), WHITE, cannons) | attackers_to(s, pieces(), BLACK, cannons);
 }
 
-// Attacks of all pieces of type pt and colour c, with the given occupancy.
-inline Bitboard Position::xattacks_by(PieceType pt, Color c, Bitboard occupied) const {
-
-    Bitboard threats   = 0;
-    Bitboard attackers = pieces(c, pt);
-    if (pt == PAWN)
-    {
-        while (attackers)
-            threats |= Attacks::pawn_attacks_bb(c, pop_lsb(attackers));
-    }
-    else if (pt == CANNON)
-    {
-        const Bitboard cannons = pieces(CANNON) & occupied;
-        while (attackers)
-            threats |= Attacks::cannon_attacks_bb(pop_lsb(attackers), occupied, cannons);
-    }
-    else
-        while (attackers)
-            threats |= Attacks::attacks_bb(pt, pop_lsb(attackers), occupied);
-    return threats;
-}
-
+// Squares attacked by the opponent's pieces of type pt, with our king taken off the board
 inline Bitboard Position::threats_by(PieceType pt) const {
     if (!st->threats[ALL_PIECES])
         compute_threats();

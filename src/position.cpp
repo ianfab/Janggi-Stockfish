@@ -513,10 +513,27 @@ void Position::compute_king_danger(Color c) const {
 
 void Position::compute_threats() const {
 
-    Bitboard occ            = pieces() ^ king_square(sideToMove);
-    st->threats[ALL_PIECES] = 0;
-    for (PieceType pt : {PAWN, KNIGHT, BISHOP, ADVISOR, ROOK, CANNON, KING})
-        st->threats[ALL_PIECES] |= st->threats[pt] = xattacks_by(pt, ~sideToMove, occ);
+    const Color    them    = ~sideToMove;
+    const Bitboard occ     = pieces() ^ king_square(sideToMove);
+    const Bitboard cannons = pieces(CANNON);
+    Bitboard       all     = 0;
+
+    auto add = [&](PieceType pt, auto attacks) {
+        Bitboard threats = 0;
+        for (Bitboard b = pieces(them, pt); b;)
+            threats |= attacks(pop_lsb(b));
+        st->threats[pt] = threats;
+        all |= threats;
+    };
+    add(PAWN, [&](Square s) { return Attacks::pawn_attacks_bb(them, s); });
+    add(KNIGHT, [&](Square s) { return Attacks::horse_attacks_bb(s, occ); });
+    add(BISHOP, [&](Square s) { return Attacks::elephant_attacks_bb(s, occ); });
+    add(ROOK, [&](Square s) { return Attacks::rook_attacks_bb(s, occ); });
+    add(CANNON, [&](Square s) { return Attacks::cannon_attacks_bb(s, occ, cannons); });
+    add(ADVISOR, [&](Square s) { return Attacks::PalaceStepBB[s]; });
+    add(KING, [&](Square s) { return Attacks::PalaceStepBB[s]; });
+
+    st->threats[ALL_PIECES] = all;
 }
 
 // Does the king of the side to move (or the king that would result after moving)

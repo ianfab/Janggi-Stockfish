@@ -25,6 +25,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <vector>
 
@@ -643,7 +644,6 @@ inline void fc1(const Stack& L, const u8* h, i32* out) {
 inline void transform(const Accumulator& a, Color stm, Input& in) {
 #if defined(USE_AVX512)
     const __m512i zero  = _mm512_setzero_si512();
-    const __m512i order = _mm512_setr_epi64(0, 2, 4, 6, 1, 3, 5, 7);  // undoes the lane interleaving of packs
     const __m512i step  = _mm512_set1_epi32(16);
     __m512i       base  = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
     int           n     = 0;
@@ -657,14 +657,14 @@ inline void transform(const Accumulator& a, Color stm, Input& in) {
     {
         const i16* acc = a.acc[p == 0 ? stm : ~stm];
         u8*        o   = in.x + p * FtHalfDims;
-        // saturating pack to int8 clamps to [-128, 127]; max with 0 gives the clipped ReLU
+        // saturating pack to int8 clamps to [-128, 127]; max with 0 gives the clipped ReLU.
+        // The lanes are stored in the order that the pack needs, see order_lanes().
 #if defined(USE_AVX512)
         for (int j = 0; j < FtHalfDims; j += 64)
         {
             const __m512i lo = _mm512_load_si512(acc + j);
             const __m512i hi = _mm512_load_si512(acc + j + 32);
-            const __m512i r  = _mm512_permutexvar_epi64(
-              order, _mm512_max_epi8(_mm512_packs_epi16(lo, hi), zero));
+            const __m512i r  = _mm512_max_epi8(_mm512_packs_epi16(lo, hi), zero);
             _mm512_store_si512(o + j, r);
             const __mmask16 m = _mm512_test_epi32_mask(r, r);
             _mm512_storeu_si512(in.idx + n, _mm512_maskz_compress_epi32(m, base));
@@ -676,8 +676,7 @@ inline void transform(const Accumulator& a, Color stm, Input& in) {
         {
             const __m256i lo = _mm256_load_si256(reinterpret_cast<const __m256i*>(acc + j));
             const __m256i hi = _mm256_load_si256(reinterpret_cast<const __m256i*>(acc + j + 16));
-            const __m256i r  = _mm256_permute4x64_epi64(
-              _mm256_max_epi8(_mm256_packs_epi16(lo, hi), zero), 0xD8);
+            const __m256i r  = _mm256_max_epi8(_mm256_packs_epi16(lo, hi), zero);
             _mm256_store_si256(reinterpret_cast<__m256i*>(o + j), r);
             // chunks are non-negative as int32 (all bytes <= 127)
             const unsigned m =
@@ -741,6 +740,29 @@ inline int psqt_part(const Accumulator& a, Color stm, int b) {
 
 // ---- Loading -------------------------------------------------------------------------
 
+// Lane order of the accumulator. The SIMD pack works within 128-bit lanes: packing the registers
+// lo and hi gives [lo 0-7, hi 0-7, lo 8-15, hi 8-15, ...]. So the SIMD builds keep the accumulator
+// (bias and weight rows) with its groups of 8 lanes arranged such that this is the natural order
+// and transform() needs no permutation: group i of the file is stored as group GroupOrder[i].
+#if defined(USE_AVX512)
+constexpr int GroupOrder[] = {0, 4, 1, 5, 2, 6, 3, 7};
+#elif defined(USE_AVX2)
+constexpr int GroupOrder[] = {0, 2, 1, 3};
+#else
+constexpr int GroupOrder[] = {0};
+#endif
+
+void order_lanes(i16* row) {
+    constexpr int Groups = int(std::size(GroupOrder));
+    for (int j = 0; j < FtHalfDims; j += 8 * Groups)
+    {
+        i16 t[8 * Groups];
+        std::memcpy(t, row + j, sizeof(t));
+        for (int i = 0; i < Groups; ++i)
+            std::memcpy(row + j + 8 * GroupOrder[i], t + 8 * i, 8 * sizeof(i16));
+    }
+}
+
 struct Reader {
     const u8* p;
     const u8* end;
@@ -790,6 +812,9 @@ bool parse(const u8* data, usize size, Network& n, std::string& err) {
     r.read(n.ftBias, FtHalfDims);
     r.read(n.ftWeight, usize(FtInputDims) * FtHalfDims);
     r.read(n.psqtWeight, usize(FtInputDims) * usize(n.buckets));
+    order_lanes(n.ftBias);
+    for (int f = 0; f < FtInputDims; ++f)
+        order_lanes(n.ftWeight + usize(f) * FtHalfDims);
 
     std::vector<i8> tmp;
     for (int b = 0; b < n.buckets && r.ok; ++b)

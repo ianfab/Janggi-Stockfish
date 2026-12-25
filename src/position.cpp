@@ -163,6 +163,7 @@ std::optional<PositionSetError> Position::set(const std::string& fenStr) {
     byTypeBB.fill(0);
     byColorBB.fill(0);
     std::fill(std::begin(pieceCount), std::end(pieceCount), 0);
+    materialCount = 0;
     std::memset(stateInfos, 0, sizeof(stateInfos));
     stateIdx = 0;
     st       = &stateInfos[stateIdx];
@@ -232,7 +233,7 @@ std::optional<PositionSetError> Position::set(const std::string& fenStr) {
             return PositionSetError("Each side must have exactly one king in FEN: " + fenStr);
         if (!(PalaceBB[c] & pieces(c, KING)))
             return PositionSetError("The king must be inside its palace in FEN: " + fenStr);
-        if (count<ALL_PIECES>(c) > 16)
+        if (popcount(pieces(c)) > 16)
             return PositionSetError("Too many pieces in FEN: " + fenStr);
     }
 
@@ -924,23 +925,6 @@ Value convert_mate_value(Value v, int ply) {
     return v == VALUE_MATE ? VALUE_ADJUDICATED - ply : v == -VALUE_MATE ? -VALUE_ADJUDICATED + ply : v;
 }
 }  // namespace
-
-Value Position::material_counting_result() const {
-
-    auto weight_count = [this](int v, auto pt) {
-        return v * (count<decltype(pt)::value>(WHITE) - count<decltype(pt)::value>(BLACK));
-    };
-
-    int materialCount = weight_count(13, std::integral_constant<PieceType, ROOK>{})
-                      + weight_count(7, std::integral_constant<PieceType, CANNON>{})
-                      + weight_count(5, std::integral_constant<PieceType, KNIGHT>{})
-                      + weight_count(3, std::integral_constant<PieceType, BISHOP>{})
-                      + weight_count(3, std::integral_constant<PieceType, ADVISOR>{})
-                      + weight_count(2, std::integral_constant<PieceType, PAWN>{}) - 1;
-
-    Value result = materialCount > 0 ? VALUE_MATE : -VALUE_MATE;
-    return sideToMove == WHITE ? result : -result;
-}
 
 bool Position::is_immediate_game_end() const {
     return st->pliesFromNull > 0

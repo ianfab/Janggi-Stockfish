@@ -90,6 +90,10 @@ struct PositionSetError: std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// Values for the material count that decides a game by counting, positive for white
+constexpr int MaterialCountValue[PIECE_NB] = {0, 13,  3,  7,  2,  5,  3,  0,   //
+                                              0, -13, -3, -7, -2, -5, -3, 0};
+
 // Position class stores information regarding the board representation as
 // pieces, side to move, hash keys, etc. Important methods are
 // do_move() and undo_move(), used by the search to update node info when
@@ -246,6 +250,7 @@ class Position {
 
     int        pieceCount[PIECE_NB];
     Square     lastSquare[PIECE_NB];  // where a piece of this kind was put last: exact for the kings only
+    int        materialCount;         // Janggi material count, white minus black, without the komi
     int        gamePly;
     Color      sideToMove;
     u16        stateIdx;
@@ -317,6 +322,11 @@ inline Bitboard Position::checkers() const { return st->checkersBB; }
 inline bool Position::bikjang() const { return st->bikjang; }
 inline bool Position::last_was_pass() const { return st->pass; }
 
+// Decides the game by counting material: black wins a tie of the counts because of the komi (1.5 points).
+inline Value Position::material_counting_result() const {
+    return (materialCount > 1) == (sideToMove == WHITE) ? VALUE_MATE : -VALUE_MATE;
+}
+
 namespace Zobrist {
 extern Key pass;
 }
@@ -367,8 +377,8 @@ inline void Position::put_piece(Piece pc, Square s) {
     lastSquare[pc] = s;
     byTypeBB[ALL_PIECES] |= byTypeBB[type_of(pc)] |= s;
     byColorBB[color_of(pc)] |= s;
+    materialCount += MaterialCountValue[pc];
     pieceCount[pc]++;
-    pieceCount[make_piece(color_of(pc), ALL_PIECES)]++;
 }
 
 inline void Position::remove_piece(Square s) {
@@ -377,8 +387,8 @@ inline void Position::remove_piece(Square s) {
     byTypeBB[type_of(pc)] ^= s;
     byColorBB[color_of(pc)] ^= s;
     board[s] = NO_PIECE;
+    materialCount -= MaterialCountValue[pc];
     pieceCount[pc]--;
-    pieceCount[make_piece(color_of(pc), ALL_PIECES)]--;
 }
 
 inline void Position::move_piece(Square from, Square to) {

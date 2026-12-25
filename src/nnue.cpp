@@ -172,6 +172,7 @@ struct Tables {
     int orient[COLOR_NB][SQUARE_NB];   // square as seen from the perspective
     int pieceOff[COLOR_NB][PIECE_NB];  // plane offset of a piece as seen from the perspective
     int kingBucket[COLOR_NB][SQUARE_NB];  // feature offset of the bucket of the perspective's general
+    int feat[COLOR_NB][PIECE_NB][SQUARE_NB];  // orient + pieceOff: feature index within a king bucket
 
     Tables() {
         for (Color c : {WHITE, BLACK})
@@ -190,6 +191,9 @@ struct Tables {
                     pieceOff[c][make_piece(pc, pt)] =
                       (pt == KING ? 12 : 2 * i + (pc != c)) * SQUARE_NB;
                 }
+            for (int pc = 0; pc < PIECE_NB; ++pc)
+                for (Square s = SQ_A1; s <= SQ_I10; ++s)
+                    feat[c][pc][s] = orient[c][s] + pieceOff[c][pc];
         }
     }
 };
@@ -216,7 +220,7 @@ struct NnzTable {
 const NnzTable NT;
 
 inline int feature(Color persp, Piece pc, Square s, int kb) {
-    return T.orient[persp][s] + T.pieceOff[persp][pc] + kb;
+    return T.feat[persp][pc][s] + kb;
 }
 
 // ---- Accumulator updates -------------------------------------------------------------

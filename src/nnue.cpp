@@ -387,33 +387,36 @@ void step(const StateInfo* moved, const Accumulator& fa, Accumulator& ta, Color 
     const i16* subRows[2] = {ft_row(is), nullptr};
     const i32* pa         = psqt_row<PB>(ia);
     const i32* ps         = psqt_row<PB>(is);
-    i32*       po         = ta.psqt[persp];
     const i32* pi         = fa.psqt[persp];
-    int        na = 1, ns = 1;
+    i32        po[PB];  // a local, so that the compiler need not check for overlap with the rows
 
+    // apply() is called with literal row counts, so that each case compiles to straight-line code
     if (d.remove_sq != SQ_NONE)
     {
         const int rem = feature(persp, d.remove_pc, d.remove_sq, kb);
-        const i16* wr = ft_row(rem);
         const i32* pr = psqt_row<PB>(rem);
         if (Forward)
         {
-            subRows[ns++] = wr;
+            subRows[1] = ft_row(rem);
             for (int b = 0; b < PB; ++b)
                 po[b] = pi[b] + pa[b] - ps[b] - pr[b];
+            apply(ta.acc[persp], nullptr, fa.acc[persp], addRows, 1, subRows, 2);
         }
         else
         {
-            addRows[na++] = wr;
+            addRows[1] = ft_row(rem);
             for (int b = 0; b < PB; ++b)
                 po[b] = pi[b] + pa[b] + pr[b] - ps[b];
+            apply(ta.acc[persp], nullptr, fa.acc[persp], addRows, 2, subRows, 1);
         }
     }
     else
+    {
         for (int b = 0; b < PB; ++b)
             po[b] = pi[b] + pa[b] - ps[b];
-
-    apply(ta.acc[persp], nullptr, fa.acc[persp], addRows, na, subRows, ns);
+        apply(ta.acc[persp], nullptr, fa.acc[persp], addRows, 1, subRows, 1);
+    }
+    std::memcpy(ta.psqt[persp], po, sizeof(po));
     ta.computed[persp] = true;
 }
 

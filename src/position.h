@@ -173,7 +173,9 @@ class Position {
     // Game end adjudication (repetition, perpetual check, bikjang, 50-move rule).
     // Returns true if the game ends here and sets 'result' from the side to move's
     // point of view. See docs/RULES.md
-    bool  is_game_end(Value& result, int ply = 0) const;
+    bool  is_game_end(Value& result, int ply = 0) const {
+        return may_be_game_end() && is_game_end_full(result, ply);
+    }
     bool  is_immediate_game_end() const;  // bikjang or pass in two consecutive positions
     Value material_counting_result() const;
 
@@ -209,6 +211,19 @@ class Position {
     }
 
    private:
+    // Cheap necessary condition for is_game_end(), false at nearly all nodes
+    bool may_be_game_end() const {
+        return st->bikjang || st->pass || st->rule50 >= 2 * GameRules.nMoveRule
+            || (st->repWindow >= 4
+                && (st->repetition || (GameRules.moveRepetitionIllegal && may_be_move_repetition())));
+    }
+    // The move repetition rule needs a move that takes back the own previous one, or a previous pass
+    bool may_be_move_repetition() const {
+        const unsigned prev = prev_state(2)->move.raw(), move = st->move.raw();
+        return !((prev ^ (move >> 7)) & 0x7F) || !((prev ^ (prev >> 7)) & 0x7F);
+    }
+    bool is_game_end_full(Value& result, int ply) const;
+
     // Initialization helpers (used while setting up a position)
     void set_state() const;
     void     compute_threats() const;

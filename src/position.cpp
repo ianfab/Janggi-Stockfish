@@ -900,7 +900,7 @@ bool Position::see_ge(Move m, int threshold) const {
     return bool(res);
 }
 
-// Position::is_game_end() tests whether the position ends the game by one of the
+// Position::is_game_end() (the part behind may_be_game_end()) tests whether the position ends the game by one of the
 // adjudication rules that Fairy-Stockfish applies in the "janggi" variant:
 //
 //  - 50-move rule (100 plies without capture), score by material counting
@@ -936,7 +936,7 @@ bool Position::is_immediate_game_end() const {
         && ((st->bikjang && prev_state(1)->bikjang) || (st->pass && prev_state(1)->pass));
 }
 
-bool Position::is_game_end(Value& result, int ply) const {
+bool Position::is_game_end_full(Value& result, int ply) const {
 
     // Bikjang in two consecutive positions or two consecutive passes. As in
     // Fairy-Stockfish, this ends the game immediately: no legal moves are generated.

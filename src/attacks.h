@@ -29,7 +29,7 @@
 //
 // Rook, cannon: straight rays (found with first-blocker lookups on 128-bit
 //   bitboards) plus the diagonals of the two palaces.
-// Horse (KNIGHT) and Elephant (BISHOP): blockable leapers, handled with leg tables.
+// Horse (KNIGHT) and Elephant (BISHOP): blockable leapers, handled with shifts.
 // King, Advisor (both move one step along the palace lines).
 // Soldier (PAWN): forward and sideways, plus forward diagonals inside the enemy palace.
 //
@@ -55,18 +55,6 @@ extern Bitboard RookPseudoBB[SQUARE_NB];
 
 extern Bitboard PawnAttackBB[COLOR_NB][SQUARE_NB];
 extern Bitboard PawnAttackersBB[COLOR_NB][SQUARE_NB];
-
-// Horse: destinations grouped by the leg square that blocks them
-extern Bitboard HorseDestBB[SQUARE_NB][4];
-extern Square   HorseLegSq[SQUARE_NB][4];  // SQ_NONE if the leg is off board
-
-// Elephant: up to 8 destinations, each blocked by two squares
-struct ElephantMove {
-    Square   to;
-    Bitboard legs;
-};
-extern ElephantMove ElephantMoves[SQUARE_NB][8];
-extern int          ElephantMoveCount[SQUARE_NB];
 
 // For the pair (from, to) of a horse (index 0) or elephant (index 1) move,
 // the squares that must be empty. Only meaningful if to is in LeaperToBB[idx][from]
@@ -182,20 +170,41 @@ inline Bitboard cannon_attacks_bb(Square s, Bitboard occupied, Bitboard cannons)
     return b & ~cannons;
 }
 
+// Horse and elephant: the squares s-29..s+29 hold all their legs and destinations.
+// They are moved to a 64-bit word with s on bit 29, where a shift by +-8 or +-10 is
+// a diagonal step. For both pieces the first leg is an orthogonal neighbour, and one
+// (horse) or two (elephant) diagonal steps lead from there to the destination.
+// LeaperFromBB (symmetric, so also the destinations on an empty board) removes the
+// squares outside the board.
+constexpr int LeaperCenter = 29;
+
+inline u64 leaper_window(Square s, Bitboard occupied) {
+    return u64((occupied << LeaperCenter) >> int(s));
+}
+
+inline Bitboard leaper_unblocked(int idx, Square s, u64 blocked) {
+    return ((Bitboard(~blocked) << int(s)) >> LeaperCenter) & LeaperFromBB[idx][s];
+}
+
+// The given squares relative to s
+template<int... Offsets>
+constexpr u64 LeaperBits = ((u64(1) << (LeaperCenter + Offsets)) | ...);
+
 inline Bitboard horse_attacks_bb(Square s, Bitboard occupied) {
-    Bitboard b = 0;
-    for (int k = 0; k < 4; ++k)
-        if (!(occupied & HorseLegSq[s][k]))
-            b |= HorseDestBB[s][k];
-    return b;
+    const u64 x = leaper_window(s, occupied);
+    return leaper_unblocked(0, s,
+                            ((x & LeaperBits<9, -1>) << 8) | ((x & LeaperBits<9, 1>) << 10)
+                              | ((x & LeaperBits<-9, 1>) >> 8) | ((x & LeaperBits<-9, -1>) >> 10));
 }
 
 inline Bitboard elephant_attacks_bb(Square s, Bitboard occupied) {
-    Bitboard b = 0;
-    for (int k = 0, n = ElephantMoveCount[s]; k < n; ++k)
-        if (!(occupied & ElephantMoves[s][k].legs))
-            b |= ElephantMoves[s][k].to;
-    return b;
+    const u64 x = leaper_window(s, occupied);
+    // The second leg is where the horse would go: blocked there if either leg is occupied
+    return leaper_unblocked(1, s,
+                            (((x | (x << 8)) & LeaperBits<17, 7>) << 8)
+                              | (((x | (x << 10)) & LeaperBits<19, 11>) << 10)
+                              | (((x | (x >> 8)) & LeaperBits<-17, -7>) >> 8)
+                              | (((x | (x >> 10)) & LeaperBits<-19, -11>) >> 10));
 }
 
 // Squares attacked by a soldier of the given colour standing on s

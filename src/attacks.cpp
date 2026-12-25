@@ -29,10 +29,6 @@ Bitboard     PalaceStepBB[SQUARE_NB];
 Bitboard     RookPseudoBB[SQUARE_NB];
 Bitboard     PawnAttackBB[COLOR_NB][SQUARE_NB];
 Bitboard     PawnAttackersBB[COLOR_NB][SQUARE_NB];
-Bitboard     HorseDestBB[SQUARE_NB][4];
-Square       HorseLegSq[SQUARE_NB][4];
-ElephantMove ElephantMoves[SQUARE_NB][8];
-int          ElephantMoveCount[SQUARE_NB];
 Square       LeapLeg1[2][SQUARE_NB][SQUARE_NB];
 Square       LeapLeg2[2][SQUARE_NB][SQUARE_NB];
 Bitboard     LeaperFromBB[2][SQUARE_NB];
@@ -144,15 +140,9 @@ void init() {
             const int lf[4] = {0, 1, 0, -1}, lr[4] = {1, 0, -1, 0};
             for (int k = 0; k < 4; ++k)
             {
-                HorseDestBB[s][k] = 0;
-                HorseLegSq[s][k]  = SQ_NONE;
                 int legf = f + lf[k], legr = r + lr[k];
                 if (!on_board(legf, legr))
-                {
-                    HorseLegSq[s][k] = s;  // never empty: no destinations anyway
                     continue;
-                }
-                HorseLegSq[s][k] = sq(legf, legr);
                 // destinations: leg + (forward step) + (+-1 sideways)
                 for (int side : {-1, 1})
                 {
@@ -160,7 +150,6 @@ void init() {
                     int tr = legr + lr[k] + (lr[k] == 0 ? side : 0);
                     if (on_board(tf, tr))
                     {
-                        HorseDestBB[s][k] |= sq(tf, tr);
                         LeapLeg1[0][s][sq(tf, tr)] = sq(legf, legr);
                         LeapLeg2[0][s][sq(tf, tr)] = sq(legf, legr);
                         LeaperFromBB[0][sq(tf, tr)] |= s;
@@ -173,7 +162,6 @@ void init() {
         // general direction. Both the orthogonal neighbour and the first diagonal
         // square must be empty.
         {
-            int n = 0;
             for (int o = 0; o < 4; ++o)
             {
                 const int of[4] = {0, 1, 0, -1}, orr[4] = {1, 0, -1, 0};
@@ -186,13 +174,11 @@ void init() {
                     int tf = l2f + sf, tr = l2r + sr;
                     if (!on_board(l1f, l1r) || !on_board(l2f, l2r) || !on_board(tf, tr))
                         continue;
-                    ElephantMoves[s][n++] = {sq(tf, tr), square_bb(sq(l1f, l1r)) | sq(l2f, l2r)};
                     LeapLeg1[1][s][sq(tf, tr)] = sq(l1f, l1r);
                     LeapLeg2[1][s][sq(tf, tr)] = sq(l2f, l2r);
                     LeaperFromBB[1][sq(tf, tr)] |= s;
                 }
             }
-            ElephantMoveCount[s] = n;
         }
     }
 

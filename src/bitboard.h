@@ -106,7 +106,11 @@ constexpr Bitboard operator^(Square s, Bitboard b) { return b ^ s; }
 
 constexpr Bitboard operator|(Square s1, Square s2) { return square_bb(s1) | s2; }
 
-constexpr bool more_than_one(Bitboard b) { return bool(b & (b - 1)); }
+// On 64-bit halves for the same reason as pop_lsb()
+constexpr bool more_than_one(Bitboard b) {
+    const u64 lo = u64(b), hi = u64(b >> 64);
+    return (lo & (lo - 1)) || (hi & (hi - 1)) || (lo && hi);
+}
 
 // rank_bb() and file_bb() return a bitboard representing all the squares on
 // the given file or rank.

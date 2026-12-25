@@ -14,7 +14,8 @@ import numpy as np
 VERSION = 0x7AF32F20
 NFILES, NRANKS, NSQ = 9, 10, 90
 HALF = int(os.environ.get('NNUE_L1', 512))   # TransformedFeatureDimensions (512 default; NNUE_L1=1024 for the wide net)
-PSQT_BUCKETS = LAYER_STACKS = 8  # load_net sets 16 for nets with arch hash ^ 0x4B303316
+# load_net sets 8 or 16 from the hash of the file
+PSQT_BUCKETS = LAYER_STACKS = int(os.environ.get('NNUE_NB', 8))
 KING_SQUARES = 9           # palace squares
 PIECE_IDX = 13 * NSQ       # 2*6 non-king piece kinds + 1 king kind, times 90 squares
 DIMS = KING_SQUARES * PIECE_IDX   # 10530

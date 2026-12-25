@@ -338,43 +338,31 @@ std::string Position::fen() const {
     return ss.str();
 }
 
-// The cannons in 'cn' attacking s. 'cannons' holds the cannons of both colours.
+// The rooks in 'rooks' attacking s: those on a line of s with nothing in between
+sf_always_inline static Bitboard rook_attackers(Square s, Bitboard occupied, Bitboard rooks) {
+
+    Bitboard b = 0;
+    for (Bitboard r = Attacks::RookPseudoBB[s] & rooks; r;)
+    {
+        Square from = pop_lsb(r);
+        if (!(Attacks::BetweenBB[s][from] & occupied))
+            b |= from;
+    }
+    return b;
+}
+
+// The cannons in 'cn' attacking s: those on a line of s with exactly one piece in between,
+// which is not a cannon. 'cannons' holds the cannons of both colours.
 sf_always_inline static Bitboard cannon_attackers(Square s, Bitboard occupied, Bitboard cn, Bitboard cannons) {
 
     Bitboard b = 0;
-    if (Attacks::RookPseudoBB[s] & cn)
+    for (Bitboard c = Attacks::RookPseudoBB[s] & cn; c;)
     {
-        // For each direction: the first piece is the screen (not a cannon),
-        // the next piece must be a cannon of ours.
-        auto probe = [&](auto dirTag) {
-            constexpr int D  = decltype(dirTag)::value;
-            Bitboard      r1 = Attacks::RayBB[D][s] & occupied;
-            if (!r1)
-                return;
-            Square screen = Attacks::first_blocker<D>(r1);
-            if (cannons & screen)
-                return;
-            Bitboard r2 = Attacks::RayBB[D][screen] & occupied;
-            if (!r2)
-                return;
-            Square c2 = Attacks::first_blocker<D>(r2);
-            if (cn & c2)
-                b |= c2;
-        };
-        probe(std::integral_constant<int, Attacks::DIR_N>{});
-        probe(std::integral_constant<int, Attacks::DIR_E>{});
-        probe(std::integral_constant<int, Attacks::DIR_S>{});
-        probe(std::integral_constant<int, Attacks::DIR_W>{});
-
-        if (DiagNodesBB & s)
-            for (int k = 0; k < 4; ++k)
-            {
-                Square p0 = Attacks::DiagPath[s][k][0], p1 = Attacks::DiagPath[s][k][1];
-                if (p1 != SQ_NONE && (occupied & p0) && !(cannons & p0) && (cn & p1))
-                    b |= p1;
-            }
+        Square         from   = pop_lsb(c);
+        const Bitboard screen = Attacks::BetweenBB[s][from] & occupied;
+        if (screen && !(screen & cannons) && !more_than_one(screen))
+            b |= from;
     }
-
     return b;
 }
 
@@ -388,9 +376,7 @@ Bitboard Position::attackers_to(Square s, Bitboard occupied, Color c, Bitboard c
     if (PalaceBB[c] & s)
         b |= Attacks::PalaceStepBB[s] & pieces(c, KING, ADVISOR);
 
-    const Bitboard rooks = pieces(c, ROOK);
-    if (Attacks::RookPseudoBB[s] & rooks)
-        b |= Attacks::rook_attacks_bb(s, occupied) & rooks;
+    b |= rook_attackers(s, occupied, pieces(c, ROOK));
 
     Bitboard h = Attacks::LeaperFromBB[0][s] & pieces(c, KNIGHT);
     while (h)
@@ -459,11 +445,9 @@ Bitboard Position::least_attackers(
             return b;
     }
 
-    pt                   = ROOK;
-    const Bitboard rooks = own & pieces(ROOK);
-    if (Attacks::RookPseudoBB[s] & rooks)
-        if ((b = Attacks::rook_attacks_bb(s, occupied) & rooks))
-            return b;
+    pt = ROOK;
+    if ((b = rook_attackers(s, occupied, own & pieces(ROOK))))
+        return b;
 
     pt = KING;
     return palace & pieces(KING);
@@ -657,8 +641,8 @@ bool Position::gives_check(Move m) const {
     case CANNON :
         if (Attacks::RookPseudoBB[ksq] & to)
         {
-            const Bitboard occupied = (pieces() ^ from) | to;
-            if (Attacks::cannon_attacks_bb(to, occupied, (pieces(CANNON) ^ from) | to) & ksq)
+            const Bitboard screen = Attacks::BetweenBB[ksq][to] & (pieces() ^ from);
+            if (screen && !(screen & pieces(CANNON)) && !more_than_one(screen))
                 return true;
         }
         break;
@@ -675,7 +659,7 @@ bool Position::gives_check(Move m) const {
         break;
     default :  // ROOK
         if ((Attacks::RookPseudoBB[ksq] & to)
-            && (Attacks::rook_attacks_bb(to, (pieces() ^ from) | to) & ksq))
+            && !(Attacks::BetweenBB[ksq][to] & (pieces() ^ from)))
             return true;
     }
 

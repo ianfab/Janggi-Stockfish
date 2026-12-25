@@ -36,7 +36,7 @@ int          ElephantMoveCount[SQUARE_NB];
 Square       LeapLeg1[2][SQUARE_NB][SQUARE_NB];
 Square       LeapLeg2[2][SQUARE_NB][SQUARE_NB];
 Bitboard     LeaperFromBB[2][SQUARE_NB];
-Bitboard     KingZoneBB[SQUARE_NB];
+Bitboard     BetweenBB[SQUARE_NB][SQUARE_NB];
 
 namespace {
 
@@ -196,22 +196,18 @@ void init() {
         }
     }
 
-    // Squares whose occupancy can change attackers_to(s): the rook/cannon lines
-    // (incl. palace diagonals) and the horse/elephant leg squares towards s.
+    // Squares between two squares of a line
     for (Square s = SQ_A1; s <= SQ_I10; ++s)
     {
-        Bitboard z = RookPseudoBB[s];
-        for (int i = 0; i < 2; ++i)
-        {
-            Bitboard from = LeaperFromBB[i][s];
-            while (from)
+        for (int d = 0; d < 4; ++d)
+            for (Bitboard b = RayBB[d][s]; b;)
             {
-                Square f = pop_lsb(from);
-                z |= LeapLeg1[i][f][s];
-                z |= LeapLeg2[i][f][s];
+                Square t        = pop_lsb(b);
+                BetweenBB[s][t] = RayBB[d][s] ^ RayBB[d][t] ^ t;
             }
-        }
-        KingZoneBB[s] = z;
+        for (int k = 0; k < 4; ++k)
+            if (DiagPath[s][k][1] != SQ_NONE)
+                BetweenBB[s][DiagPath[s][k][1]] = square_bb(DiagPath[s][k][0]);
     }
 
     for (Color c : {WHITE, BLACK})

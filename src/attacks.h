@@ -74,8 +74,9 @@ extern Square LeapLeg1[2][SQUARE_NB][SQUARE_NB];
 extern Square LeapLeg2[2][SQUARE_NB][SQUARE_NB];
 // squares from which a horse/elephant could reach s on an empty board
 extern Bitboard LeaperFromBB[2][SQUARE_NB];
-// squares whose occupancy can change attackers_to(s) (lines + leaper legs)
-extern Bitboard KingZoneBB[SQUARE_NB];
+// Squares strictly between two squares on a common rook line (rank, file or palace
+// diagonal). Only meaningful if b is in RookPseudoBB[a]
+extern Bitboard BetweenBB[SQUARE_NB][SQUARE_NB];
 
 enum Dir {
     DIR_N,

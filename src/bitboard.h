@@ -141,8 +141,21 @@ inline Square msb(Bitboard b) {
 // Finds and clears the least significant bit in a non-zero bitboard
 inline Square pop_lsb(Bitboard& b) {
     assert(b);
-    const Square s = lsb(b);
-    b &= b - 1;
+    // Clear the bit in its 64-bit half: gcc 13 with AVX-512 miscompiles b &= b - 1 on the
+    // 128-bit type at some inlined call sites (the borrow into the upper half gets lost).
+    u64 lo = u64(b), hi = u64(b >> 64);
+    Square s;
+    if (lo)
+    {
+        s = Square(__builtin_ctzll(lo));
+        lo &= lo - 1;
+    }
+    else
+    {
+        s = Square(__builtin_ctzll(hi) + 64);
+        hi &= hi - 1;
+    }
+    b = (Bitboard(hi) << 64) | lo;
     return s;
 }
 

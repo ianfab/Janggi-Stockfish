@@ -454,64 +454,43 @@ Bitboard Position::least_attackers(
 }
 
 // Per-position data for the king of colour c, used to skip the full attack scan when
-// testing legality (c to move) and check (the other side to move). Both sets only
-// matter while no enemy piece attacks the king now.
-//  blockFrom: pieces whose departure can expose the king: the first two pieces on every
-//             line (rook lines and palace diagonals) that holds an enemy rook or cannon
-//             (one blocker for a rook, one screen out of two for a cannon), and the leg
-//             squares of enemy horses/elephants that could reach the king.
-//  dangerTo:  quiet squares where a new piece can become a cannon screen: the line
-//             segments up to the farthest enemy cannon (landing on a rook line, or on
-//             a leg, can only block).
-// A move whose origin is not in blockFrom and whose destination is not in dangerTo
-// leaves the set of attackers of the king unchanged. Computed lazily, once per position.
+// testing legality (c to move) and check (the other side to move).
+//  blockFrom: pieces whose departure can expose the king (or end a check): the only
+//             piece between king and enemy rook, one of at most two pieces between king
+//             and enemy cannon, and the last blocker of an enemy horse or elephant.
+//  dangerTo:  squares where a new piece can become the screen of an enemy cannon: an
+//             empty line between the two, and cannons that are captured there (by
+//             a piece that, unlike them, can be jumped).
+// If no enemy piece attacks the king, a move whose origin is not in blockFrom and whose
+// destination is not in dangerTo does not change that. Computed lazily, once per position.
 void Position::compute_king_danger(Color c) const {
 
-    const Square   ks   = king_square(c);
-    const Color    e    = ~c;
-    const Bitboard occ  = pieces();
-    const Bitboard sl   = pieces(e, ROOK, CANNON);
-    const Bitboard cn   = pieces(e, CANNON);
+    const Square   ks      = king_square(c);
+    const Color    e       = ~c;
+    const Bitboard occ     = pieces();
+    const Bitboard cannons = pieces(CANNON);
     Bitboard       from = 0, to = 0;
 
-    if (Attacks::RookPseudoBB[ks] & sl)
+    for (Bitboard b = Attacks::RookPseudoBB[ks] & pieces(e, ROOK, CANNON); b;)
     {
-        auto ray = [&](auto dirTag) {
-            constexpr int D   = decltype(dirTag)::value;
-            Bitboard      r   = Attacks::RayBB[D][ks];
-            Bitboard      hit = r & sl;
-            if (hit)
-            {
-                Bitboard o  = r & occ;
-                Square   p1 = Attacks::first_blocker<D>(o);
-                from |= p1;
-                o ^= square_bb(p1);
-                if (o)
-                    from |= Attacks::first_blocker<D>(o);
-                if (Bitboard ch = r & cn)
-                {
-                    Square far = D < 2 ? msb(ch) : lsb(ch);
-                    to |= r ^ Attacks::RayBB[D][far];
-                }
-            }
-        };
-        ray(std::integral_constant<int, Attacks::DIR_N>{});
-        ray(std::integral_constant<int, Attacks::DIR_E>{});
-        ray(std::integral_constant<int, Attacks::DIR_S>{});
-        ray(std::integral_constant<int, Attacks::DIR_W>{});
-
-        if (DiagNodesBB & ks)
-            for (int k = 0; k < 4; ++k)
-            {
-                Square p0 = Attacks::DiagPath[ks][k][0], p1 = Attacks::DiagPath[ks][k][1];
-                if (p0 == SQ_NONE)
-                    continue;
-                Bitboard path = square_bb(p0) | (p1 != SQ_NONE ? square_bb(p1) : Bitboard(0));
-                if (sl & path)
-                    from |= path;
-                if (cn & path)
-                    to |= path;
-            }
+        const Square   s       = pop_lsb(b);
+        const Bitboard between = Attacks::BetweenBB[ks][s];
+        const Bitboard blocker = between & occ;
+        if (!(cannons & s))
+        {
+            if (!more_than_one(blocker))
+                from |= blocker;
+        }
+        else if (!blocker)
+            to |= between;
+        else if (popcount(blocker) <= 2)
+        {
+            // If one of two blockers is a cannon, the other one cannot expose the king by
+            // leaving, but by capturing the cannon
+            const Bitboard cannonBlocker = blocker & cannons;
+            to |= cannonBlocker;
+            from |= cannonBlocker ? cannonBlocker : blocker;
+        }
     }
 
     Bitboard h = Attacks::LeaperFromBB[0][ks] & pieces(e, KNIGHT);
@@ -522,8 +501,9 @@ void Position::compute_king_danger(Color c) const {
     while (el)
     {
         Square f = pop_lsb(el);
-        from |= Attacks::LeapLeg1[1][f][ks];
-        from |= Attacks::LeapLeg2[1][f][ks];
+        const Bitboard legs = (Attacks::LeapLeg1[1][f][ks] | Attacks::LeapLeg2[1][f][ks]) & occ;
+        if (!more_than_one(legs))
+            from |= legs;
     }
 
     st->blockFrom[c] = from;

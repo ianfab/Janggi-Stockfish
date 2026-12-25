@@ -292,11 +292,11 @@ void Position::set_state() const {
     st->bikjang    = GameRules.bikjang && kings_facing(pieces());
 }
 
-// The two squares are on the same file with no piece between them
-sf_always_inline static bool facing(Square a, Square b, Bitboard occupied) {
-    const Square   lo = std::min(a, b), hi = std::max(a, b);
-    const Bitboard up = Attacks::RayBB[Attacks::DIR_N][lo];
-    return (up & hi) && !(up & occupied & (square_bb(hi) - 1));
+// Are the kings on the same file with no piece between them? The kings never leave their
+// palaces, so the white one is always below the black one.
+sf_always_inline static bool facing(Square whiteKing, Square blackKing, Bitboard occupied) {
+    const Bitboard up = Attacks::RayBB[Attacks::DIR_N][whiteKing];
+    return (up & blackKing) && !(up & occupied & (square_bb(blackKing) - 1));
 }
 
 sf_always_inline bool Position::kings_facing(Bitboard occupied) const {
@@ -537,8 +537,12 @@ bool Position::legal_unchecked(Move m) const {
         cannons &= ~square_bb(to);
 
     // While the kings face each other, the move must break the confrontation
-    if (st->bikjang && facing(ksq, king_square(~us), occupied))
-        return false;
+    if (st->bikjang)
+    {
+        const Square enemyKsq = king_square(~us);
+        if (us == WHITE ? facing(ksq, enemyKsq, occupied) : facing(enemyKsq, ksq, occupied))
+            return false;
+    }
 
     return !(attackers_to(ksq, occupied, ~us, cannons) & ~square_bb(to));
 }

@@ -179,14 +179,20 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList    = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::rook_attacks_bb(from, occupied) & bounded));
+        const Bitboard to =
+          Type == CAPTURES ? Attacks::rook_links(from, target, occupied)
+                           : tgt(from, Attacks::rook_attacks_bb(from, occupied) & bounded);
+        moveList = splat_moves(pos, lm, moveList, from, to);
     }
 
     bb = pos.pieces(us, CANNON);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::cannon_attacks_bb(from, occupied, cannons) & bounded));
+        const Bitboard to =
+          Type == CAPTURES ? Attacks::cannon_links(from, target & ~cannons, occupied, cannons)
+                           : tgt(from, Attacks::cannon_attacks_bb(from, occupied, cannons) & bounded);
+        moveList = splat_moves(pos, lm, moveList, from, to);
     }
 
     // King and advisors stay in the palace: usually there is nothing to capture

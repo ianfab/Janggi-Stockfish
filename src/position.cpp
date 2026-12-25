@@ -338,34 +338,6 @@ std::string Position::fen() const {
     return ss.str();
 }
 
-// The rooks in 'rooks' attacking s: those on a line of s with nothing in between
-sf_always_inline static Bitboard rook_attackers(Square s, Bitboard occupied, Bitboard rooks) {
-
-    Bitboard b = 0;
-    for (Bitboard r = Attacks::RookPseudoBB[s] & rooks; r;)
-    {
-        Square from = pop_lsb(r);
-        if (!(Attacks::BetweenBB[s][from] & occupied))
-            b |= from;
-    }
-    return b;
-}
-
-// The cannons in 'cn' attacking s: those on a line of s with exactly one piece in between,
-// which is not a cannon. 'cannons' holds the cannons of both colours.
-sf_always_inline static Bitboard cannon_attackers(Square s, Bitboard occupied, Bitboard cn, Bitboard cannons) {
-
-    Bitboard b = 0;
-    for (Bitboard c = Attacks::RookPseudoBB[s] & cn; c;)
-    {
-        Square         from   = pop_lsb(c);
-        const Bitboard screen = Attacks::BetweenBB[s][from] & occupied;
-        if (screen && !(screen & cannons) && !more_than_one(screen))
-            b |= from;
-    }
-    return b;
-}
-
 // Returns the attackers of colour c to square s, with the board occupied as in
 // 'occupied'. 'cannons' contains the cannons of both colours that are on the
 // board in the position being examined (a cannon can never be a screen).
@@ -376,7 +348,7 @@ Bitboard Position::attackers_to(Square s, Bitboard occupied, Color c, Bitboard c
     if (PalaceBB[c] & s)
         b |= Attacks::PalaceStepBB[s] & pieces(c, KING, ADVISOR);
 
-    b |= rook_attackers(s, occupied, pieces(c, ROOK));
+    b |= Attacks::rook_links(s, pieces(c, ROOK), occupied);
 
     Bitboard h = Attacks::LeaperFromBB[0][s] & pieces(c, KNIGHT);
     while (h)
@@ -394,7 +366,7 @@ Bitboard Position::attackers_to(Square s, Bitboard occupied, Color c, Bitboard c
             b |= from;
     }
 
-    return b | cannon_attackers(s, occupied, cannons & pieces(c), cannons);
+    return b | Attacks::cannon_links(s, cannons & pieces(c), occupied, cannons);
 }
 
 // The least valuable attackers of colour c to square s among the pieces in
@@ -441,12 +413,12 @@ Bitboard Position::least_attackers(
     if (withCannons)
     {
         const Bitboard cannons = pieces(CANNON) & occupied;
-        if ((b = cannon_attackers(s, occupied, cannons & own, cannons)))
+        if ((b = Attacks::cannon_links(s, cannons & own, occupied, cannons)))
             return b;
     }
 
     pt = ROOK;
-    if ((b = rook_attackers(s, occupied, own & pieces(ROOK))))
+    if ((b = Attacks::rook_links(s, own & pieces(ROOK), occupied)))
         return b;
 
     pt = KING;

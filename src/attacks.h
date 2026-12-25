@@ -170,6 +170,34 @@ inline Bitboard cannon_attacks_bb(Square s, Bitboard occupied, Bitboard cannons)
     return b & ~cannons;
 }
 
+// The squares of 'candidates' linked to s by a rook move: on a line with s and nothing in
+// between. Cheaper than rook_attacks_bb() for a few candidates (attackers, captures).
+sf_always_inline Bitboard rook_links(Square s, Bitboard candidates, Bitboard occupied) {
+    Bitboard b = 0;
+    for (Bitboard c = RookPseudoBB[s] & candidates; c;)
+    {
+        const Square t = pop_lsb(c);
+        if (!(BetweenBB[s][t] & occupied))
+            b |= t;
+    }
+    return b;
+}
+
+// The same for a cannon move: exactly one piece in between, which is not a cannon.
+// 'cannons' holds the cannons of both colours.
+sf_always_inline Bitboard
+cannon_links(Square s, Bitboard candidates, Bitboard occupied, Bitboard cannons) {
+    Bitboard b = 0;
+    for (Bitboard c = RookPseudoBB[s] & candidates; c;)
+    {
+        const Square   t      = pop_lsb(c);
+        const Bitboard screen = BetweenBB[s][t] & occupied;
+        if (screen && !(screen & cannons) && !more_than_one(screen))
+            b |= t;
+    }
+    return b;
+}
+
 // Horse and elephant: the squares s-29..s+29 hold all their legs and destinations.
 // They are moved to a 64-bit word with s on bit 29, where a shift by +-8 or +-10 is
 // a diagonal step. For both pieces the first leg is an orthogonal neighbour, and one

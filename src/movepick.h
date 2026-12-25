@@ -53,6 +53,7 @@ class MovePicker {
     MovePicker(const Position&, Move, int, const CapturePieceToHistory*);
     Move next_move();
     void skip_quiet_moves();
+    bool quiet_gives_check(Move m) const;
 
    private:
     template<typename Pred>
@@ -74,6 +75,12 @@ class MovePicker {
     Depth                        depth;
     int                          ply;
     bool                         skipQuiets = false;
+
+    // Quiet moves that were found to give check while scoring (see quiet_gives_check)
+    static constexpr int MAX_QUIET_CHECKS = 12;
+    bool                 quietChecksKnown = false;
+    int                  quietCheckCnt    = 0;
+    Move                 quietChecks[MAX_QUIET_CHECKS];
     ExtMove                      moves[MAX_MOVES];
 };
 

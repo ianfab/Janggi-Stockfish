@@ -216,7 +216,13 @@ ExtMove* MovePicker::generate_and_score() {
 
     Bitboard checkDirect[PIECE_TYPE_NB] = {}, checkBlockFrom = 0, checkDangerTo = 0;
     if constexpr (Type == QUIETS)
+    {
         pos.check_masks(checkDirect, checkBlockFrom, checkDangerTo);
+
+        // Outside bikjang, gives_check() is false for every move that the masks reject
+        // (it applies the same filters), so the moves recorded below are all checks.
+        quietChecksKnown = !pos.bikjang();
+    }
 
     ExtMove* it = cur;
     for (auto move : ml)
@@ -256,8 +262,16 @@ ExtMove* MovePicker::generate_and_score() {
 
             // bonus for checks
             if (((checkDirect[pt] & to) || (checkBlockFrom & from) || (checkDangerTo & to))
-                && pos.gives_check(m) && pos.see_ge(m, -75))
-                value += 16384;
+                && pos.gives_check(m))
+            {
+                if (quietCheckCnt < MAX_QUIET_CHECKS)
+                    quietChecks[quietCheckCnt++] = m;
+                else
+                    quietChecksKnown = false;
+
+                if (pos.see_ge(m, -75))
+                    value += 16384;
+            }
 
             m.value = value;
         }
@@ -363,6 +377,22 @@ dispatch:
         assert(false);
         sf_unreachable();
     }
+}
+
+// Same result as pos.gives_check(m) for a non-capture move m that next_move() has just
+// returned. Once the quiet moves have been scored, every such move comes from that list
+// (the TT move is emitted before), and the scoring already ran gives_check() on all
+// candidates, so the answer is looked up instead of computed again.
+bool MovePicker::quiet_gives_check(Move m) const {
+
+    if (!quietChecksKnown)
+        return pos.gives_check(m);
+
+    for (int i = 0; i < quietCheckCnt; ++i)
+        if (quietChecks[i] == m)
+            return true;
+
+    return false;
 }
 
 void MovePicker::skip_quiet_moves() {

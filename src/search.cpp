@@ -1109,7 +1109,8 @@ moves_loop:  // When in check, search starts here
         extension  = 0;
         capture    = pos.capture_stage(move);
         movedPiece = pos.moved_piece(move);
-        givesCheck = pos.gives_check(move);
+        givesCheck = capture ? pos.gives_check(move) : mp.quiet_gives_check(move);
+        assert(givesCheck == pos.gives_check(move));
 
         // Calculate new depth for this move
         newDepth = depth - 1;

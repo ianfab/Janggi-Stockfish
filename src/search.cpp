@@ -1322,12 +1322,7 @@ moves_loop:  // When in check, search starts here
         {
             const Square ksq = pos.king_square(pos.side_to_move());
             Bitboard     zone = Attacks::PalaceStepBB[ksq] & AnyPalaceBB;
-            const Square to   = move.to_sq();
-            const PieceType pt = type_of(movedPiece);
-            Bitboard     atk  = pt == PAWN   ? Attacks::pawn_attacks_bb(us, to)
-                              : pt == CANNON ? Attacks::cannon_attacks_bb(to, pos.pieces(), pos.pieces(CANNON))
-                                             : Attacks::attacks_bb(pt, to, pos.pieces());
-            if (atk & zone)
+            if (Attacks::attacks_any(movedPiece, move.to_sq(), zone, pos.pieces(), pos.pieces(CANNON)))
                 r -= 512;
         }
 

@@ -569,21 +569,12 @@ bool Position::legal(Move m) const {
     if (pieces(us) & to)
         return false;
 
-    bool ok;
-    switch (pt)
-    {
-    case PAWN :
-        ok = Attacks::pawn_attacks_bb(us, from) & to;
-        break;
-    case CANNON :
-        ok = Attacks::cannon_attacks_bb(from, pieces(), pieces(CANNON)) & to;
-        break;
-    default :
-        ok = Attacks::attacks_bb(pt, from, pieces()) & to;
-        if (pt == KING || pt == ADVISOR)
-            ok = ok && (PalaceBB[us] & to);
-    }
-    return ok && legal_unchecked(m);
+    // King and advisors stay in their palace
+    if ((pt == KING || pt == ADVISOR) && !(PalaceBB[us] & to))
+        return false;
+
+    return Attacks::attacks_any(pc, from, square_bb(to), pieces(), pieces(CANNON))
+        && legal_unchecked(m);
 }
 
 // Tests whether a pseudo-legal move gives check

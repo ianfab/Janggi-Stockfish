@@ -241,20 +241,24 @@ inline Bitboard pawn_attacks_bb(Color c, Square s) { return PawnAttackBB[c][s]; 
 // Squares from which a soldier of the given colour attacks s
 inline Bitboard pawn_attackers_bb(Color c, Square s) { return PawnAttackersBB[c][s]; }
 
-// Attacks of the given piece type assuming the board is occupied according to the
-// passed Bitboard. For the cannon see cannon_attacks_bb(). Soldiers depend on the colour.
-inline Bitboard attacks_bb(PieceType pt, Square s, Bitboard occupied) {
-    assert(pt != PAWN && pt != CANNON && is_ok(s));
-    switch (pt)
+// Does the piece pc on s attack any of the targets? For a few targets near each other: the
+// empty-board tables settle most cases.
+inline bool
+attacks_any(Piece pc, Square s, Bitboard targets, Bitboard occupied, Bitboard cannons) {
+    switch (type_of(pc))
     {
-    case ROOK :
-        return rook_attacks_bb(s, occupied);
+    case PAWN :
+        return bool(PawnAttackBB[color_of(pc)][s] & targets);
     case KNIGHT :
-        return horse_attacks_bb(s, occupied);
+        return (LeaperFromBB[0][s] & targets) && (horse_attacks_bb(s, occupied) & targets);
     case BISHOP :
-        return elephant_attacks_bb(s, occupied);
+        return (LeaperFromBB[1][s] & targets) && (elephant_attacks_bb(s, occupied) & targets);
+    case ROOK :
+        return bool(rook_links(s, targets, occupied));
+    case CANNON :
+        return bool(cannon_links(s, targets & ~cannons, occupied, cannons));
     default :  // KING, ADVISOR
-        return PalaceStepBB[s];
+        return bool(PalaceStepBB[s] & targets);
     }
 }
 

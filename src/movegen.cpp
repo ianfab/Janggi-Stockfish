@@ -38,27 +38,28 @@ struct LegalityMasks {
     Bitboard blockFrom, dangerTo;
 };
 
+// Appends the moves from 'from' to all targets, a1 first
+inline Move* splat(Move* moveList, Square from, Bitboard targets) {
+    for (u64 b = u64(targets); b; b &= b - 1)
+        *moveList++ = Move(from, Square(__builtin_ctzll(b)));
+    for (u64 b = u64(targets >> 64); b; b &= b - 1)
+        *moveList++ = Move(from, Square(64 + __builtin_ctzll(b)));
+    return moveList;
+}
+
 inline Move* splat_moves(const Position& pos, const LegalityMasks& lm, Move* moveList, Square from,
                          Bitboard targets) {
-    if (lm.fast && !(lm.blockFrom & from))
-    {
-        // Only destinations that can become a cannon screen need the full test
-        const Bitboard slow = lm.dangerTo;
-        while (targets)
+    // Moves of a blocker and moves to a square that can become a cannon screen need
+    // the full test. It keeps the relative order of the moves.
+    const Bitboard slow = !lm.fast || (lm.blockFrom & from) ? targets : targets & lm.dangerTo;
+    if (slow)
+        for (Bitboard b = slow; b;)
         {
-            Move m = Move(from, pop_lsb(targets));
-            if (!(slow & m.to_sq()) || pos.legal_unchecked(m))
-                *moveList++ = m;
+            const Square to = pop_lsb(b);
+            if (!pos.legal_unchecked(Move(from, to)))
+                targets ^= to;
         }
-        return moveList;
-    }
-    while (targets)
-    {
-        Move m = Move(from, pop_lsb(targets));
-        if (pos.legal_unchecked(m))
-            *moveList++ = m;
-    }
-    return moveList;
+    return splat(moveList, from, targets);
 }
 
 
@@ -90,24 +91,8 @@ bool evasion_targets(const Position& pos, Square ksq, Bitboard& T) {
         return true;
     case ROOK :
     case CANNON :
-        for (int d = 0; d < 4; ++d)
-            if (RayBB[d][ksq] & s)
-            {
-                T |= RayBB[d][ksq] ^ RayBB[d][s];
-                return true;
-            }
-        for (int k = 0; k < 4; ++k)
-        {
-            Square p0 = DiagPath[ksq][k][0], p1 = DiagPath[ksq][k][1];
-            if (p0 != SQ_NONE && (p0 == s || p1 == s))
-            {
-                T |= square_bb(p0);
-                if (p1 != SQ_NONE)
-                    T |= square_bb(p1);
-                return true;
-            }
-        }
-        return false;
+        T |= BetweenBB[ksq][s];
+        return true;
     default :
         return false;
     }
@@ -163,10 +148,14 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
         moveList    = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::pawn_attacks_bb(us, from) & bounded));
     }
 
+    // LeaperFromBB is symmetric, so it is also the set of squares a leaper can reach
+    // on an empty board: most of them have nothing to capture there
     bb = pos.pieces(us, KNIGHT);
     while (bb)
     {
         Square from = pop_lsb(bb);
+        if (Type == CAPTURES && !(Attacks::LeaperFromBB[0][from] & target))
+            continue;
         moveList    = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::horse_attacks_bb(from, occupied) & bounded));
     }
 
@@ -174,6 +163,8 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
     while (bb)
     {
         Square from = pop_lsb(bb);
+        if (Type == CAPTURES && !(Attacks::LeaperFromBB[1][from] & target))
+            continue;
         moveList = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::elephant_attacks_bb(from, occupied) & bounded));
     }
 
@@ -190,6 +181,10 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
         Square from = pop_lsb(bb);
         moveList = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::cannon_attacks_bb(from, occupied, cannons) & bounded));
     }
+
+    // King and advisors stay in the palace: usually there is nothing to capture
+    if (Type == CAPTURES && !(PalaceBB[us] & target))
+        return moveList;
 
     bb = pos.pieces(us, ADVISOR);
     while (bb)
@@ -220,19 +215,14 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
         }
 #endif
         if (kingTo)
-            for (Bitboard b = kingTo & ~attacked(); b;)
-                *moveList++ = Move(ksq, pop_lsb(b));
+            moveList = splat(moveList, ksq, kingTo & ~attacked());
     }
     else
         moveList = splat_moves(pos, none, moveList, ksq, kingTo);
 
     // The pass is encoded as a king move to its own square
-    if (Type != CAPTURES)
-    {
-        Move pass = Move(ksq, ksq);
-        if (pos.legal_unchecked(pass))
-            *moveList++ = pass;
-    }
+    if (Type == QUIETS || (Type == EVASIONS && pos.bikjang()))
+        *moveList++ = Move(ksq, ksq);
 
     return moveList;
 }

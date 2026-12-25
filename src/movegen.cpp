@@ -31,15 +31,13 @@ namespace Stockfish {
 
 namespace {
 
-// Adds the legal moves from 'from' to the targets. The destination squares must
-// be pseudo-legal for the piece, the king safety is verified here.
+// Moves from blockFrom and moves to dangerTo need the full king safety test
 struct LegalityMasks {
-    bool     fast;  // not in check and no bikjang: the masks below are usable
     Bitboard blockFrom, dangerTo;
 };
 
 // Appends the moves from 'from' to all targets, a1 first
-inline Move* splat(Move* moveList, Square from, Bitboard targets) {
+sf_always_inline Move* splat(Move* moveList, Square from, Bitboard targets) {
     for (u64 b = u64(targets); b; b &= b - 1)
         *moveList++ = Move(from, Square(__builtin_ctzll(b)));
     for (u64 b = u64(targets >> 64); b; b &= b - 1)
@@ -47,18 +45,26 @@ inline Move* splat(Move* moveList, Square from, Bitboard targets) {
     return moveList;
 }
 
-inline Move* splat_moves(const Position& pos, const LegalityMasks& lm, Move* moveList, Square from,
-                         Bitboard targets) {
-    // Moves of a blocker and moves to a square that can become a cannon screen need
-    // the full test. It keeps the relative order of the moves.
-    const Bitboard slow = !lm.fast || (lm.blockFrom & from) ? targets : targets & lm.dangerTo;
-    if (slow)
-        for (Bitboard b = slow; b;)
-        {
-            const Square to = pop_lsb(b);
-            if (!pos.legal_unchecked(Move(from, to)))
-                targets ^= to;
-        }
+// The targets for which a pseudo-legal move from 'from' is illegal
+Bitboard illegal_targets(const Position& pos, Square from, Bitboard targets) {
+    Bitboard illegal = 0;
+    while (targets)
+    {
+        const Square to = pop_lsb(targets);
+        if (!pos.legal_unchecked(Move(from, to)))
+            illegal |= to;
+    }
+    return illegal;
+}
+
+// Adds the legal moves from 'from' to the targets. The destination squares must
+// be pseudo-legal for the piece, the king safety is verified here.
+sf_always_inline Move* splat_moves(
+  const Position& pos, const LegalityMasks& lm, Move* moveList, Square from, Bitboard targets) {
+    if (!targets)
+        return moveList;
+    if (const Bitboard slow = lm.blockFrom & from ? targets : targets & lm.dangerTo)
+        targets ^= illegal_targets(pos, from, slow);
     return splat(moveList, from, targets);
 }
 
@@ -122,10 +128,11 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
 
     const Bitboard bounded = target & AllSquaresBB;
 
-    LegalityMasks lm{!pos.checkers() && !pos.bikjang(), 0, 0};
-    if (lm.fast)
+    // In check or with bikjang every move needs the full test
+    const bool    fast = Type != EVASIONS && !pos.bikjang();
+    LegalityMasks lm{AllSquaresBB, 0};
+    if (fast)
         pos.legality_masks(lm.blockFrom, lm.dangerTo);
-    const LegalityMasks none{false, 0, 0};
 
     // In check a non-king move is only legal if it goes to T or its piece is in F
     Bitboard T = AllSquaresBB, F = 0;
@@ -200,7 +207,7 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
     // not attacked with our king removed, which is what the threat map holds. The
     // enemy king and advisors are left out, as in attackers_to(): they cannot
     // reach our palace.
-    if (Type == QUIETS && lm.fast)
+    if (Type == QUIETS && fast)
     {
         auto attacked = [&] {
             return pos.threats_by(PAWN) | pos.threats_by(KNIGHT) | pos.threats_by(BISHOP)
@@ -218,7 +225,7 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
             moveList = splat(moveList, ksq, kingTo & ~attacked());
     }
     else
-        moveList = splat_moves(pos, none, moveList, ksq, kingTo);
+        moveList = splat_moves(pos, LegalityMasks{AllSquaresBB, 0}, moveList, ksq, kingTo);
 
     // The pass is encoded as a king move to its own square
     if (Type == QUIETS || (Type == EVASIONS && pos.bikjang()))

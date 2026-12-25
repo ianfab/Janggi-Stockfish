@@ -810,7 +810,7 @@ Key Position::prefetch_key(Move m) const {
 
     Key k = st->key ^ Zobrist::side;
     if (m.from_sq() == m.to_sq())
-        return k ^ Zobrist::pass;
+        return adjust_key50<true>(k) ^ Zobrist::pass;
 
     Piece pc       = piece_on(m.from_sq());
     Piece captured = piece_on(m.to_sq());
@@ -819,10 +819,7 @@ Key Position::prefetch_key(Move m) const {
     if (captured)
         k ^= Zobrist::psq[captured][m.to_sq()];
 
-    // Approximation of adjust_key50() after the move
-    return st->rule50 + 1 < 14 || captured
-           ? k
-           : k ^ make_key((st->rule50 + 1 - 13) / 8) << 1;
+    return captured ? k : adjust_key50<true>(k);
 }
 
 // Tests if the SEE (Static Exchange Evaluation) value of move is greater or

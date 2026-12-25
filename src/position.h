@@ -60,7 +60,6 @@ struct alignas(64) StateInfo {
     Key   pawnKey;
     Key   nonPawnKey[COLOR_NB];
     Value nonPawnMaterial[COLOR_NB];  // value of rooks, cannons and horses
-    int   psq;                        // piece-square score (white minus black)
     int   rule50;                     // plies since the last capture
     u16   repWindow;                  // number of previous plies that can still repeat
     u16   pliesFromNull;              // plies since the last null move (or the start)
@@ -352,8 +351,6 @@ inline int Position::rep_window() const { return st->repWindow; }
 inline Value Position::non_pawn_material() const {
     return non_pawn_material(WHITE) + non_pawn_material(BLACK);
 }
-
-inline Value Position::psq_score() const { return sideToMove == WHITE ? st->psq : -st->psq; }
 
 inline int Position::game_ply() const { return gamePly; }
 

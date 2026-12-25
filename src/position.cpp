@@ -258,7 +258,6 @@ void Position::set_state() const {
     st->key = st->pawnKey = 0;
     st->nonPawnKey[WHITE] = st->nonPawnKey[BLACK] = 0;
     st->nonPawnMaterial[WHITE] = st->nonPawnMaterial[BLACK] = VALUE_ZERO;
-    st->psq                                                  = 0;
     st->repWindow = st->pliesFromNull = 0;
     st->repetition                    = 0;
     st->capturedPiece                 = NO_PIECE;
@@ -275,7 +274,6 @@ void Position::set_state() const {
         Square s  = pop_lsb(b);
         Piece  pc = piece_on(s);
         st->key ^= Zobrist::psq[pc][s];
-        st->psq += color_of(pc) == WHITE ? Eval::PSQ[pc][s] : -Eval::PSQ[pc][s];
 
         PieceType pt = type_of(pc);
         if (pt == PAWN)
@@ -692,7 +690,6 @@ void Position::do_move(Move m, bool givesCheck) {
                 if (is_major(cpt))
                     st->nonPawnMaterial[them] -= PieceValue[captured];
             }
-            st->psq += us == WHITE ? Eval::PSQ[captured][to] : -Eval::PSQ[captured][to];
 
             st->dirtyPiece.remove_sq = to;
             st->dirtyPiece.remove_pc = captured;
@@ -701,16 +698,12 @@ void Position::do_move(Move m, bool givesCheck) {
             st->repWindow = 0;
         }
 
-        k ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
         const Key delta = Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
+        k ^= delta;
         if (type_of(pc) == PAWN)
             st->pawnKey ^= delta;
         else
-        {
             st->nonPawnKey[us] ^= delta;
-        }
-        st->psq += us == WHITE ? Eval::PSQ[pc][to] - Eval::PSQ[pc][from]
-                               : -(Eval::PSQ[pc][to] - Eval::PSQ[pc][from]);
 
         move_piece(from, to);
     }
@@ -925,6 +918,18 @@ Value convert_mate_value(Value v, int ply) {
     return v == VALUE_MATE ? VALUE_ADJUDICATED - ply : v == -VALUE_MATE ? -VALUE_ADJUDICATED + ply : v;
 }
 }  // namespace
+
+// Computed from scratch: only the evaluation without a network and the "eval" command need it.
+Value Position::psq_score() const {
+    Value v = 0;
+    for (Bitboard b = pieces(); b;)
+    {
+        const Square s  = pop_lsb(b);
+        const Piece  pc = piece_on(s);
+        v += color_of(pc) == sideToMove ? Eval::PSQ[pc][s] : -Eval::PSQ[pc][s];
+    }
+    return v;
+}
 
 bool Position::is_immediate_game_end() const {
     return st->pliesFromNull > 0

@@ -298,7 +298,7 @@ void Position::set_state() const {
 // palaces, so the white one is always below the black one.
 sf_always_inline static bool facing(Square whiteKing, Square blackKing, Bitboard occupied) {
     const Bitboard up = Attacks::RayBB[Attacks::DIR_N][whiteKing];
-    return (up & blackKing) && !(up & occupied & (square_bb(blackKing) - 1));
+    return (up & blackKing) && !(up & Attacks::RayBB[Attacks::DIR_S][blackKing] & occupied);
 }
 
 sf_always_inline bool Position::kings_facing(Bitboard occupied) const {
@@ -481,19 +481,18 @@ void Position::compute_king_danger(Color c) const {
     st->lazyValid |= 1 << c;
 }
 
+// The attacks of the enemy king are left out: nobody asks for them
 void Position::compute_threats() const {
 
     const Color    them    = ~sideToMove;
     const Bitboard occ     = pieces() ^ king_square(sideToMove);
     const Bitboard cannons = pieces(CANNON);
-    Bitboard       all     = 0;
 
     auto add = [&](PieceType pt, auto attacks) {
         Bitboard threats = 0;
         for (Bitboard b = pieces(them, pt); b;)
             threats |= attacks(pop_lsb(b));
         st->threats[pt] = threats;
-        all |= threats;
     };
     add(PAWN, [&](Square s) { return Attacks::pawn_attacks_bb(them, s); });
     add(KNIGHT, [&](Square s) { return Attacks::horse_attacks_bb(s, occ); });
@@ -501,9 +500,7 @@ void Position::compute_threats() const {
     add(ROOK, [&](Square s) { return Attacks::rook_attacks_bb(s, occ); });
     add(CANNON, [&](Square s) { return Attacks::cannon_attacks_bb(s, occ, cannons); });
     add(ADVISOR, [&](Square s) { return Attacks::PalaceStepBB[s]; });
-    add(KING, [&](Square s) { return Attacks::PalaceStepBB[s]; });
 
-    st->threats[ALL_PIECES] = all;
     st->lazyValid |= StateInfo::ThreatsValid;
 }
 

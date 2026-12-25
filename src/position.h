@@ -338,6 +338,7 @@ inline Bitboard Position::attackers_to(Square s) const {
 
 // Squares attacked by the opponent's pieces of type pt, with our king taken off the board
 inline Bitboard Position::threats_by(PieceType pt) const {
+    assert(pt != ALL_PIECES && pt != KING);
     if (!(st->lazyValid & StateInfo::ThreatsValid))
         compute_threats();
     return st->threats[pt];

@@ -1626,7 +1626,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     Key   posKey;
     Move  move, bestMove;
     Value bestValue, value;
-    bool  pvHit, givesCheck, capture;
+    bool  pvHit, capture;
     int   moveCount;
 
     // Step 1. Initialize node
@@ -1736,8 +1736,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     {
         assert(move.is_ok());
 
-        givesCheck = pos.gives_check(move);
-        capture    = pos.capture_stage(move);
+        capture = pos.capture_stage(move);
 
         moveCount++;
 
@@ -1754,7 +1753,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         }
 
         // Step 7. Make and search the move
-        do_move(pos, move, givesCheck, capture, *ss);
+        do_move(pos, move, pos.gives_check(move), capture, *ss);
 
         value = -qsearch<nodeType>(pos, ss + 1, -beta, -alpha);
         undo_move(pos, move);

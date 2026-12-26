@@ -639,6 +639,54 @@ inline void fc1(const Stack& L, const u8* h, i32* out) {
 
 #endif
 
+// Clipped ReLU between the layers: out[i] = clamp(in[i] >> WeightScaleBits, 0, 127). The saturating packs clamp
+// to [-128, 127] in two steps. They work within 128-bit lanes, a permutation restores the order.
+template<int N>
+inline void clip(const i32* in, u8* out) {
+#if defined(USE_AVX512) || defined(USE_AVX2)
+    static_assert(N == 16 || N == 32);
+    auto pack = [&](int i) {
+        const __m256i lo = _mm256_load_si256(reinterpret_cast<const __m256i*>(in + i));
+        const __m256i hi = _mm256_load_si256(reinterpret_cast<const __m256i*>(in + i + 8));
+        return _mm256_packs_epi32(_mm256_srai_epi32(lo, WeightScaleBits), _mm256_srai_epi32(hi, WeightScaleBits));
+    };
+    if constexpr (N == 32)
+    {
+        const __m256i r = _mm256_max_epi8(_mm256_packs_epi16(pack(0), pack(16)), _mm256_setzero_si256());
+        _mm256_store_si256(reinterpret_cast<__m256i*>(out),
+                           _mm256_permutevar8x32_epi32(r, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7)));
+    }
+    else
+    {
+        const __m256i p = pack(0);
+        const __m128i r = _mm_packs_epi16(_mm256_castsi256_si128(p), _mm256_extracti128_si256(p, 1));
+        _mm_store_si128(reinterpret_cast<__m128i*>(out),
+                        _mm_shuffle_epi32(_mm_max_epi8(r, _mm_setzero_si128()), _MM_SHUFFLE(3, 1, 2, 0)));
+    }
+#else
+    for (int i = 0; i < N; ++i)
+        out[i] = u8(std::clamp(in[i] >> WeightScaleBits, 0, 127));
+#endif
+}
+
+// b2 + W2 . h (32 inputs, at most 127: the 16-bit sums of two products cannot overflow)
+inline int fc2(const Stack& L, const u8* h) {
+#if defined(USE_AVX512) || defined(USE_AVX2)
+    const __m256i p  = _mm256_maddubs_epi16(_mm256_load_si256(reinterpret_cast<const __m256i*>(h)),
+                                            _mm256_load_si256(reinterpret_cast<const __m256i*>(L.w2)));
+    const __m256i s8 = _mm256_madd_epi16(p, _mm256_set1_epi16(1));
+    const __m128i s4 = _mm_add_epi32(_mm256_castsi256_si128(s8), _mm256_extracti128_si256(s8, 1));
+    const __m128i s2 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, _MM_SHUFFLE(1, 0, 3, 2)));
+    const __m128i s1 = _mm_add_epi32(s2, _mm_shuffle_epi32(s2, _MM_SHUFFLE(2, 3, 0, 1)));
+    return L.b2 + _mm_cvtsi128_si32(s1);
+#else
+    int sum = L.b2;
+    for (int i = 0; i < L2In; ++i)
+        sum += int(h[i]) * int(L.w2[i]);
+    return sum;
+#endif
+}
+
 // Fills the layer stack input from the accumulator. The non-zero chunks are found in the same pass,
 // from the register that holds the 8 or 16 chunks just produced.
 inline void transform(const Accumulator& a, Color stm, Input& in) {
@@ -707,17 +755,10 @@ inline int propagate(const Network& n, int bucket, const Input& in) {
     alignas(64) u8  h2[L2In];
 
     fc0(L, in, t0);
-    for (int i = 0; i < L0Out; ++i)
-        h1[i] = u8(std::clamp(t0[i] >> WeightScaleBits, 0, 127));
-
+    clip<L0Out>(t0, h1);
     fc1(L, h1, t1);
-    for (int i = 0; i < L1Out; ++i)
-        h2[i] = u8(std::clamp(t1[i] >> WeightScaleBits, 0, 127));
-
-    int sum = L.b2;
-    for (int i = 0; i < L2In; ++i)
-        sum += int(h2[i]) * int(L.w2[i]);
-    return sum;
+    clip<L1Out>(t1, h2);
+    return fc2(L, h2);
 }
 
 // Layer-stack / PSQT bucket: 4 material buckets x 2 (the side to move wins the material count right now, komi

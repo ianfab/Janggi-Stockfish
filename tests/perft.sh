@@ -12,7 +12,7 @@ run_test() {
   local fen="$1" depth="$2" expected="$3"
   local got
   got=$(printf 'position fen %s\ngo perft %s\nquit\n' "$fen" "$depth" | "$EXE" 2>/dev/null \
-        | grep "Nodes searched" | awk '{print $3}')
+        | tr -d '\r' | grep "Nodes searched" | awk '{print $3}')
   if [ "$got" != "$expected" ]; then
     echo "FAIL depth $depth: expected $expected, got $got for '$fen'"
     FAILED=1

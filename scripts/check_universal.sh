@@ -3,18 +3,18 @@
 # Verify that the universal binary selects the correct per-arch build under
 # Intel SDE emulation for a range of target CPUs
 #
-# Usage: check_universal.sh STOCKFISH_EXE SDE_EXE EXPECTED_BENCH
+# Usage: check_universal.sh STOCKFISH_EXE SDE_EXE EXPECTED_BENCH EXPECTED_BENCH_JANGGIMODERN
 
 set -eu
 
-if [ $# -ne 3 ]; then
-    echo "Usage: $0 STOCKFISH_EXE SDE_EXE EXPECTED_BENCH" >&2
+if [ $# -ne 4 ]; then
+    echo "Usage: $0 STOCKFISH_EXE SDE_EXE EXPECTED_BENCH EXPECTED_BENCH_JANGGIMODERN" >&2
     exit 2
 fi
 
 STOCKFISH_EXE=$1
 SDE_EXE=$2
-EXPECTED_BENCH=$3
+EXPECTED_BENCH="$3 $4"
 
 if [ "$(uname)" = 'Linux' ]; then
 # Windows 11 doesn't support these old arches
@@ -54,13 +54,15 @@ for pair in $PAIRS; do
     expected_compiler=${pair##*:}
     (
         compiler_out=$("$SDE_EXE" "-$cpu" -- "$STOCKFISH_EXE" compiler 2>&1 || true)
-        bench_out=$("$SDE_EXE" "-$cpu" -- "$STOCKFISH_EXE" bench 2>&1 >/dev/null || true)
+        bench_out=$(for variant in janggi janggimodern; do
+            printf 'setoption name UCI_Variant value %s\nbench\nquit\n' "$variant" \
+              | "$SDE_EXE" "-$cpu" -- "$STOCKFISH_EXE" 2>&1 >/dev/null || true
+        done)
         actual_compiler=$(printf '%s\n' "$compiler_out" | awk -F: '/Compilation architecture/ {
             sub(/^[[:space:]]+/, "", $2); sub(/[[:space:]]+$/, "", $2); print $2; exit
         }')
-        actual_bench=$(printf '%s\n' "$bench_out" | awk -F: '/Nodes searched/ {
-            sub(/^[[:space:]]+/, "", $2); sub(/[[:space:]]+$/, "", $2); print $2; exit
-        }')
+        actual_bench=$(printf '%s\n' "$bench_out" | tr -d '\r' \
+            | awk '/Nodes searched/ { printf "%s%s", sep, $NF; sep = " " }')
         if [ "$actual_compiler" != "$expected_compiler" ] || [ "$actual_bench" != "$EXPECTED_BENCH" ]; then
             printf '===== CPU %s output (expected %s/%s, got %s/%s) =====\n' \
                 "$cpu" "$expected_compiler" "$EXPECTED_BENCH" "${actual_compiler:--}" "$actual_bench" > "$WORK/$i.fail"

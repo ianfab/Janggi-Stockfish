@@ -1501,7 +1501,7 @@ UNIVERSAL_FINAL_FLAGS := -fno-exceptions -Os \
 
 ifeq ($(TARGET_KERNEL),Darwin)
   UNIVERSAL_FINAL_FLAGS += $(mac_target_flags)
-else ifeq ($(TARGET_KERNEL),Linux)
+else ifeq ($(TARGET_KERNEL)$(target_windows),Linux)
   UNIVERSAL_FINAL_FLAGS += -static-libstdc++ -static-libgcc
   ifeq ($(COMP),ndk)
     UNIVERSAL_FINAL_FLAGS += -static

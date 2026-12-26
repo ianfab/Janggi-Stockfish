@@ -20,6 +20,7 @@ make -j build ARCH=x86-64-avx2
 ```
 
 `make help` lists the supported architectures and compilers.
+`ARCH=x86-64-universal` builds one program for all x86-64 processors, which chooses the fastest code at the start.
 Nothing is downloaded: the default networks are part of the repository and embedded into the binary.
 
 ## Using the engine

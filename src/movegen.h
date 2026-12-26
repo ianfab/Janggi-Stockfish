@@ -21,6 +21,7 @@
 
 #include <algorithm>  // IWYU pragma: keep
 
+#include "bitboard.h"
 #include "misc.h"
 #include "types.h"
 
@@ -49,6 +50,19 @@ inline bool operator<(const ExtMove& f, const ExtMove& s) { return f.value < s.v
 
 template<GenType>
 Move* generate(const Position& pos, Move* moveList);
+
+// The targets of all moves of one piece
+struct PieceTargets {
+    Square   from;
+    Bitboard to;
+};
+
+// One entry per piece (at most 16) and for the pass, and a spare one
+constexpr int MAX_PIECE_TARGETS = 18;
+
+// The moves of generate<QUIETS>() in the same order, but as one entry per piece that can move,
+// with its targets from a1 on, and one for the pass. Returns the end of the list.
+PieceTargets* generate_quiet_targets(const Position& pos, PieceTargets* list);
 
 // The MoveList struct wraps the generate() function and returns a convenient
 // list of moves. Using MoveList is sometimes preferable to directly calling

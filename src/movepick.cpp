@@ -156,48 +156,15 @@ MovePicker::MovePicker(const Position& p, Move ttm, int th, const CapturePieceTo
     stage       = ttm && pos.capture_stage(ttm) && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
 }
 
-// Assigns a numerical value to each move in a list, used for sorting.
-// Captures are ordered by Most Valuable Victim (MVV), preferring captures
-// with a good history. Quiet moves are ordered using the history tables.
+// Generates the captures or evasions and assigns a numerical value to each move, used for
+// sorting. Captures are ordered by Most Valuable Victim (MVV), preferring captures with a
+// good history.
 template<GenType Type>
 ExtMove* MovePicker::generate_and_score() {
 
-    static_assert(Type == CAPTURES || Type == QUIETS || Type == EVASIONS, "Wrong type");
-
-    const Color us = pos.side_to_move();
-
-    [[maybe_unused]] Bitboard threatByLesser[KING + 1];
-    if constexpr (Type == QUIETS)
-    {
-        threatByLesser[PAWN]    = 0;
-        threatByLesser[ADVISOR] = threatByLesser[BISHOP] = pos.threats_by(PAWN);
-        threatByLesser[KNIGHT]                           = threatByLesser[CANNON] =
-          pos.threats_by(ADVISOR) | pos.threats_by(BISHOP) | threatByLesser[ADVISOR];
-        threatByLesser[ROOK] = pos.threats_by(KNIGHT) | pos.threats_by(CANNON)
-                             | threatByLesser[KNIGHT];
-        threatByLesser[KING] = 0;
-    }
+    static_assert(Type == CAPTURES || Type == EVASIONS, "Wrong type");
 
     MoveList<Type> ml(pos);  // move generation
-
-    const auto* mainHist = Type != CAPTURES ? &(*mainHistory)[us] : nullptr;
-    const auto* ch0      = Type != CAPTURES ? continuationHistory[0] : nullptr;
-    const auto* ch1      = Type == QUIETS ? continuationHistory[1] : nullptr;
-    const auto* ch2      = Type == QUIETS ? continuationHistory[2] : nullptr;
-    const auto* ch3      = Type == QUIETS ? continuationHistory[3] : nullptr;
-    const auto* ch5      = Type == QUIETS ? continuationHistory[5] : nullptr;
-    const auto* lph =
-      Type == QUIETS && ply < LOW_PLY_HISTORY_SIZE ? &(*lowPlyHistory)[ply] : nullptr;
-
-    Bitboard checkDirect[PIECE_TYPE_NB] = {}, checkBlockFrom = 0, checkDangerTo = 0;
-    if constexpr (Type == QUIETS)
-    {
-        pos.check_masks(checkDirect, checkBlockFrom, checkDangerTo);
-
-        // Outside bikjang, gives_check() is false for every move that the masks reject
-        // (it applies the same filters), so the moves recorded below are all checks.
-        quietChecksKnown = !pos.bikjang();
-    }
 
     ExtMove* it = cur;
     for (auto move : ml)
@@ -205,60 +172,125 @@ ExtMove* MovePicker::generate_and_score() {
         ExtMove& m = *it++;
         m          = move;
 
-        const Square    from          = m.from_sq();
-        const Square    to            = m.to_sq();
-        const Piece     pc            = pos.moved_piece(m);
-        const PieceType pt            = type_of(pc);
-        const Piece     capturedPiece = pos.piece_on(to);
+        const Square to            = m.to_sq();
+        const Piece  pc            = pos.moved_piece(m);
+        const Piece  capturedPiece = pos.piece_on(to);
 
         if constexpr (Type == CAPTURES)
             m.value =
               (*captureHistory)[pc][to][type_of(capturedPiece)] + 7 * PieceValue[capturedPiece];
 
-        else if constexpr (Type == QUIETS)
+        else if (pos.capture_stage(m))
+            m.value = PieceValue[capturedPiece] + (1 << 28);
+        else
+            m.value =
+              (*mainHistory)[pos.side_to_move()][m.raw()] + (*continuationHistory[0])[pc][to];
+    }
+    return it;
+}
+
+// Generates the quiet moves and assigns values from the history tables to them. All moves of a
+// piece to one half of the board share most of the preparation, so it is done once for them.
+ExtMove* MovePicker::generate_and_score_quiets() {
+
+    Bitboard threatByLesser[PIECE_TYPE_NB];
+    threatByLesser[PAWN]    = 0;
+    threatByLesser[ADVISOR] = threatByLesser[BISHOP] = pos.threats_by(PAWN);
+    threatByLesser[KNIGHT]                           = threatByLesser[CANNON] =
+      pos.threats_by(ADVISOR) | pos.threats_by(BISHOP) | threatByLesser[ADVISOR];
+    threatByLesser[ROOK] =
+      pos.threats_by(KNIGHT) | pos.threats_by(CANNON) | threatByLesser[KNIGHT];
+    threatByLesser[KING] = 0;
+
+    PieceTargets        pieceTargets[MAX_PIECE_TARGETS];
+    PieceTargets* const piecesEnd = generate_quiet_targets(pos, pieceTargets);
+
+    Bitboard checkDirect[PIECE_TYPE_NB] = {}, checkBlockFrom, checkDangerTo;
+    pos.check_masks(checkDirect, checkBlockFrom, checkDangerTo);
+
+    // Outside bikjang, gives_check() is false for every move that the masks reject
+    // (it applies the same filters), so the moves recorded below are all checks.
+    quietChecksKnown = !pos.bikjang();
+
+    struct Group {
+        u64 targets, attacked, mayCheck;
+        int valueSafe, valueAttacked;
+        u32 move0;  // the move to bit 0
+        u32 row;    // the index of bit 0 in the tables by [piece][to]
+    } groups[2 * MAX_PIECE_TARGETS];
+    Group* groupsEnd = groups;
+
+    for (const PieceTargets* p = pieceTargets; p != piecesEnd; ++p)
+    {
+        const Square    from = p->from;
+        const Piece     pc   = pos.piece_on(from);
+        const PieceType pt   = type_of(pc);
+
+        // penalty for moving to a square threatened by a lesser piece
+        // or bonus for escaping an attack by a lesser piece.
+        const Bitboard attacked      = threatByLesser[pt];
+        const int      threatValue   = 20 * PieceValue[pt];
+        const int      valueSafe     = attacked & from ? threatValue : 0;
+        const int      valueAttacked = valueSafe - threatValue;
+
+        const Bitboard mayCheck =
+          checkBlockFrom & from ? AllSquaresBB : checkDirect[pt] | checkDangerTo;
+
+        const u32 move0 = Move(from, SQ_A1).raw(), row = pc * SQUARE_NB;
+
+        auto add = [&](int base) {
+            const u64 targets = u64(p->to >> base);
+            *groupsEnd        = {targets,       u64(attacked >> base), u64(mayCheck >> base), valueSafe,
+                                 valueAttacked, move0 + base,          row + base};
+            groupsEnd += bool(targets);
+        };
+        add(0);
+        add(64);
+    }
+
+    const auto* mainHist = &(*mainHistory)[pos.side_to_move()][0];
+    const auto* ch0      = &(*continuationHistory[0])[0][0];
+    const auto* ch1      = &(*continuationHistory[1])[0][0];
+    const auto* ch2      = &(*continuationHistory[2])[0][0];
+    const auto* ch3      = &(*continuationHistory[3])[0][0];
+    const auto* ch5      = &(*continuationHistory[5])[0][0];
+    const auto* lph      = ply < LOW_PLY_HISTORY_SIZE ? &(*lowPlyHistory)[ply][0] : nullptr;
+
+    ExtMove* it = cur;
+    for (const Group* g = groups; g != groupsEnd; ++g)
+        for (u64 b = g->targets; b; b &= b - 1)
         {
-            // Use a local accumulator to eliminate redundant stores to m.value
+            const u64  bit   = b & -b;
+            const u32  to    = __builtin_ctzll(b);
+            const u32  raw   = g->move0 + to;
+            const u32  index = g->row + to;
+            const Move move  = Move(u16(raw));
 
             // histories
-            int value = 2 * (*mainHist)[m.raw()];
-            value += 2 * (*ch0)[pc][to];
-            value += 2 * (*ch1)[pc][to];
-            value += (*ch2)[pc][to];
-            value += 2 * (*ch3)[pc][to];
-            value += (*ch5)[pc][to];
+            int value = 2 * (mainHist[raw] + ch0[index] + ch1[index] + ch3[index]);
+            value += ch2[index] + ch5[index];
 
-            // penalty for moving to a square threatened by a lesser piece
-            // or bonus for escaping an attack by a lesser piece.
-            int v = 20 * (bool(threatByLesser[pt] & from) - bool(threatByLesser[pt] & to));
-            value += PieceValue[pt] * v;
+            value += g->attacked & bit ? g->valueAttacked : g->valueSafe;
 
             if (lph)
-                value += 8 * (*lph)[m.raw()] / (1 + ply);
+                value += 8 * lph[raw] / (1 + ply);
 
             // bonus for checks
-            if (((checkDirect[pt] & to) || (checkBlockFrom & from) || (checkDangerTo & to))
-                && pos.gives_check(m))
+            if ((g->mayCheck & bit) && pos.gives_check(move))
             {
                 if (quietCheckCnt < MAX_QUIET_CHECKS)
-                    quietChecks[quietCheckCnt++] = m;
+                    quietChecks[quietCheckCnt++] = move;
                 else
                     quietChecksKnown = false;
 
-                if (pos.see_ge(m, -75))
+                if (pos.see_ge(move, -75))
                     value += 16384;
             }
 
-            m.value = value;
+            *it       = move;
+            it->value = value;
+            ++it;
         }
-
-        else  // Type == EVASIONS
-        {
-            if (pos.capture_stage(m))
-                m.value = PieceValue[capturedPiece] + (1 << 28);
-            else
-                m.value = (*mainHist)[m.raw()] + (*ch0)[pc][to];
-        }
-    }
     return it;
 }
 
@@ -316,7 +348,7 @@ dispatch:
         {
             // initialize quiet moves
             cur    = endBadMoves;
-            endCur = generate_and_score<QUIETS>();
+            endCur = generate_and_score_quiets();
 
             partial_sort(cur, endCur, -3560 * depth);
 

@@ -60,6 +60,7 @@ class MovePicker {
     Move select(Pred);
     template<GenType T>
     ExtMove* generate_and_score();
+    ExtMove* generate_and_score_quiets();
 
     const Position&              pos;
     const ButterflyHistory*      mainHistory;

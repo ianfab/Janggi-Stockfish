@@ -45,6 +45,20 @@ sf_always_inline Move* splat(Move* moveList, Square from, Bitboard targets) {
     return moveList;
 }
 
+// The two kinds of output of the generation: a list of moves, or per piece the set of its targets
+struct MoveSink {
+    Move* end;
+    void  add(Square from, Bitboard targets) { end = splat(end, from, targets); }
+};
+
+struct TargetSink {
+    PieceTargets* end;
+    void          add(Square from, Bitboard targets) {
+        *end = {from, targets};
+        end += bool(targets);
+    }
+};
+
 // The targets for which a pseudo-legal move from 'from' is illegal
 Bitboard illegal_targets(const Position& pos, Square from, Bitboard targets) {
     Bitboard illegal = 0;
@@ -59,13 +73,14 @@ Bitboard illegal_targets(const Position& pos, Square from, Bitboard targets) {
 
 // Adds the legal moves from 'from' to the targets. The destination squares must
 // be pseudo-legal for the piece, the king safety is verified here.
-sf_always_inline Move* splat_moves(
-  const Position& pos, const LegalityMasks& lm, Move* moveList, Square from, Bitboard targets) {
+template<typename Sink>
+sf_always_inline void add_legal(
+  const Position& pos, const LegalityMasks& lm, Sink& sink, Square from, Bitboard targets) {
     if (!targets)
-        return moveList;
+        return;
     if (const Bitboard slow = lm.blockFrom & from ? targets : targets & lm.dangerTo)
         targets ^= illegal_targets(pos, from, slow);
-    return splat(moveList, from, targets);
+    sink.add(from, targets);
 }
 
 
@@ -111,9 +126,9 @@ bool evasion_targets(const Position& pos, Square ksq, Bitboard& T) {
 // <EVASIONS>     Generates all legal check evasions (including the pass if the
 //                kings face each other, since this is the only case where it is legal)
 //
-// Returns a pointer to the end of the move list.
-template<GenType Type>
-static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
+// The moves go to 'sink', piece by piece.
+template<GenType Type, typename Sink>
+static void generate_impl(const Position& pos, Sink& sink, bool filter) {
 
     static_assert(Type != ALL, "Unsupported type in generate()");
     assert((Type == EVASIONS) == bool(pos.checkers()));
@@ -152,7 +167,7 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList    = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::pawn_attacks_bb(us, from) & bounded));
+        add_legal(pos, lm, sink, from, tgt(from, Attacks::pawn_attacks_bb(us, from) & bounded));
     }
 
     // LeaperFromBB is symmetric, so it is also the set of squares a leaper can reach
@@ -163,7 +178,7 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
         Square from = pop_lsb(bb);
         if (Type == CAPTURES && !(Attacks::LeaperFromBB[0][from] & target))
             continue;
-        moveList    = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::horse_attacks_bb(from, occupied) & bounded));
+        add_legal(pos, lm, sink, from, tgt(from, Attacks::horse_attacks_bb(from, occupied) & bounded));
     }
 
     bb = pos.pieces(us, BISHOP);
@@ -172,7 +187,7 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
         Square from = pop_lsb(bb);
         if (Type == CAPTURES && !(Attacks::LeaperFromBB[1][from] & target))
             continue;
-        moveList = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::elephant_attacks_bb(from, occupied) & bounded));
+        add_legal(pos, lm, sink, from, tgt(from, Attacks::elephant_attacks_bb(from, occupied) & bounded));
     }
 
     bb = pos.pieces(us, ROOK);
@@ -182,7 +197,7 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
         const Bitboard to =
           Type == CAPTURES ? Attacks::rook_links(from, target, occupied)
                            : tgt(from, Attacks::rook_attacks_bb(from, occupied) & bounded);
-        moveList = splat_moves(pos, lm, moveList, from, to);
+        add_legal(pos, lm, sink, from, to);
     }
 
     bb = pos.pieces(us, CANNON);
@@ -192,18 +207,18 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
         const Bitboard to =
           Type == CAPTURES ? Attacks::cannon_links(from, target & ~cannons, occupied, cannons)
                            : tgt(from, Attacks::cannon_attacks_bb(from, occupied, cannons) & bounded);
-        moveList = splat_moves(pos, lm, moveList, from, to);
+        add_legal(pos, lm, sink, from, to);
     }
 
     // King and advisors stay in the palace: usually there is nothing to capture
     if (Type == CAPTURES && !(PalaceBB[us] & target))
-        return moveList;
+        return;
 
     bb = pos.pieces(us, ADVISOR);
     while (bb)
     {
         Square from = pop_lsb(bb);
-        moveList    = splat_moves(pos, lm, moveList, from, tgt(from, Attacks::PalaceStepBB[from] & PalaceBB[us] & bounded));
+        add_legal(pos, lm, sink, from, tgt(from, Attacks::PalaceStepBB[from] & PalaceBB[us] & bounded));
     }
 
     const Square   ksq    = pos.king_square(us);
@@ -228,16 +243,14 @@ static Move* generate_impl(const Position& pos, Move* moveList, bool filter) {
         }
 #endif
         if (kingTo)
-            moveList = splat(moveList, ksq, kingTo & ~attacked());
+            sink.add(ksq, kingTo & ~attacked());
     }
     else
-        moveList = splat_moves(pos, LegalityMasks{AllSquaresBB, 0}, moveList, ksq, kingTo);
+        add_legal(pos, LegalityMasks{AllSquaresBB, 0}, sink, ksq, kingTo);
 
     // The pass is encoded as a king move to its own square
     if (Type == QUIETS || (Type == EVASIONS && pos.bikjang()))
-        *moveList++ = Move(ksq, ksq);
-
-    return moveList;
+        sink.add(ksq, square_bb(ksq));
 }
 
 template<GenType Type>
@@ -245,9 +258,11 @@ Move* generate(const Position& pos, Move* moveList) {
 #ifdef EVASION_VERIFY
     if (Type == EVASIONS)
     {
-        Move  full[MAX_MOVES];
-        Move* e = generate_impl<Type>(pos, full, false);
-        Move* r = generate_impl<Type>(pos, moveList, true);
+        Move     full[MAX_MOVES];
+        MoveSink a{full}, b{moveList};
+        generate_impl<Type>(pos, a, false);
+        generate_impl<Type>(pos, b, true);
+        Move *e = a.end, *r = b.end;
         if (e - full != r - moveList || !std::equal(full, e, moveList))
         {
             std::cerr << "EVASION MISMATCH " << pos.fen() << std::endl;
@@ -256,13 +271,21 @@ Move* generate(const Position& pos, Move* moveList) {
         return r;
     }
 #endif
-    return generate_impl<Type>(pos, moveList, true);
+    MoveSink sink{moveList};
+    generate_impl<Type>(pos, sink, true);
+    return sink.end;
 }
 
 // Explicit template instantiations
 template Move* generate<CAPTURES>(const Position&, Move*);
 template Move* generate<QUIETS>(const Position&, Move*);
 template Move* generate<EVASIONS>(const Position&, Move*);
+
+PieceTargets* generate_quiet_targets(const Position& pos, PieceTargets* list) {
+    TargetSink sink{list};
+    generate_impl<QUIETS>(pos, sink, true);
+    return sink.end;
+}
 
 // generate<ALL> generates all the legal moves in the given position
 

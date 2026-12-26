@@ -163,7 +163,10 @@ static void generate_impl(const Position& pos, Sink& sink, bool filter) {
     }
     auto tgt = [&](Square from, Bitboard t) { return (F & from) ? t : t & T; };
 
+    // Mostly no soldier can capture anything
     Bitboard bb = pos.pieces(us, PAWN);
+    if (Type == CAPTURES && !(Attacks::pawns_attacks_bb(us, bb) & target))
+        bb = 0;
     while (bb)
     {
         Square from = pop_lsb(bb);
@@ -225,25 +228,19 @@ static void generate_impl(const Position& pos, Sink& sink, bool filter) {
     const Bitboard kingTo = Attacks::PalaceStepBB[ksq] & PalaceBB[us] & bounded;
 
     // A quiet king move out of check and confrontation is legal iff the target is
-    // not attacked with our king removed, which is what the threat map holds. The
-    // enemy king and advisors are left out, as in attackers_to(): they cannot
-    // reach our palace.
+    // not attacked with our king removed
     if (Type == QUIETS && fast)
     {
-        auto attacked = [&] {
-            return pos.threats_by(PAWN) | pos.threats_by(KNIGHT) | pos.threats_by(BISHOP)
-                 | pos.threats_by(ROOK) | pos.threats_by(CANNON);
-        };
 #ifdef KING_VERIFY
         for (Bitboard b = kingTo; b;)
         {
             Square to = pop_lsb(b);
-            if (pos.legal_unchecked(Move(ksq, to)) == bool(attacked() & to))
+            if (pos.legal_unchecked(Move(ksq, to)) == bool(pos.king_threats(kingTo) & to))
                 std::cerr << "KING MISMATCH " << pos.fen() << std::endl, std::abort();
         }
 #endif
         if (kingTo)
-            sink.add(ksq, kingTo & ~attacked());
+            sink.add(ksq, kingTo & ~pos.king_threats(kingTo));
     }
     else
         add_legal(pos, LegalityMasks{AllSquaresBB, 0}, sink, ksq, kingTo);

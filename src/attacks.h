@@ -238,6 +238,16 @@ inline Bitboard elephant_attacks_bb(Square s, Bitboard occupied) {
 // Squares attacked by a soldier of the given colour standing on s
 inline Bitboard pawn_attacks_bb(Color c, Square s) { return PawnAttackBB[c][s]; }
 
+// Squares attacked by any of the soldiers of the given colour on 'pawns'
+inline Bitboard pawns_attacks_bb(Color c, Bitboard pawns) {
+    Bitboard b = ((pawns & ~FileIBB) << 1) | ((pawns & ~FileABB) >> 1)
+               | (c == WHITE ? pawns << int(FILE_NB) : pawns >> int(FILE_NB));
+    // The diagonals of the palaces
+    for (Bitboard d = pawns & DiagNodesBB; d;)
+        b |= PawnAttackBB[c][pop_lsb(d)];
+    return b & AllSquaresBB;
+}
+
 // Squares from which a soldier of the given colour attacks s
 inline Bitboard pawn_attackers_bb(Color c, Square s) { return PawnAttackersBB[c][s]; }
 

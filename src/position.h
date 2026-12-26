@@ -140,6 +140,7 @@ class Position {
     Bitboard attackers_to(Square s) const;
     Bitboard attackers_to(Square s, Bitboard occupied, Color c, Bitboard cannons) const;
     Bitboard threats_by(PieceType pt) const;
+    Bitboard king_threats(Bitboard targets) const;
 
     // Properties of moves
     bool  legal(Move m) const;
@@ -338,7 +339,7 @@ inline Bitboard Position::attackers_to(Square s) const {
 
 // Squares attacked by the opponent's pieces of type pt, with our king taken off the board
 inline Bitboard Position::threats_by(PieceType pt) const {
-    assert(pt != ALL_PIECES && pt != KING);
+    assert(pt != ALL_PIECES && pt != KING && pt != ROOK);
     if (!(st->lazyValid & StateInfo::ThreatsValid))
         compute_threats();
     return st->threats[pt];

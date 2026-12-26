@@ -481,7 +481,8 @@ void Position::compute_king_danger(Color c) const {
     st->lazyValid |= 1 << c;
 }
 
-// The attacks of the enemy king are left out: nobody asks for them
+// The attacks of the enemy king and rooks are left out: nobody asks for them
+// (for the rooks see king_threats())
 void Position::compute_threats() const {
 
     const Color    them    = ~sideToMove;
@@ -494,14 +495,24 @@ void Position::compute_threats() const {
             threats |= attacks(pop_lsb(b));
         st->threats[pt] = threats;
     };
-    add(PAWN, [&](Square s) { return Attacks::pawn_attacks_bb(them, s); });
+    st->threats[PAWN] = Attacks::pawns_attacks_bb(them, pieces(them, PAWN));
     add(KNIGHT, [&](Square s) { return Attacks::horse_attacks_bb(s, occ); });
     add(BISHOP, [&](Square s) { return Attacks::elephant_attacks_bb(s, occ); });
-    add(ROOK, [&](Square s) { return Attacks::rook_attacks_bb(s, occ); });
     add(CANNON, [&](Square s) { return Attacks::cannon_attacks_bb(s, occ, cannons); });
     add(ADVISOR, [&](Square s) { return Attacks::PalaceStepBB[s]; });
 
     st->lazyValid |= StateInfo::ThreatsValid;
+}
+
+// The squares among 'targets' that are attacked, with our king taken off the board, by an enemy
+// soldier, horse, elephant, rook or cannon. For the moves of our king: the enemy king and
+// advisors cannot reach our palace.
+Bitboard Position::king_threats(Bitboard targets) const {
+    const Bitboard occ = pieces() ^ king_square(sideToMove);
+    Bitboard       b   = threats_by(PAWN) | threats_by(KNIGHT) | threats_by(BISHOP) | threats_by(CANNON);
+    for (Bitboard r = pieces(~sideToMove, ROOK); r;)
+        b |= Attacks::rook_links(pop_lsb(r), targets, occ);
+    return b & targets;
 }
 
 // Does the king of the side to move (or the king that would result after moving)

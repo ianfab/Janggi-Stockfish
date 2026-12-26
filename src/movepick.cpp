@@ -19,7 +19,6 @@
 #include "movepick.h"
 
 #include <cassert>
-#include <limits>
 
 #include "bitboard.h"
 #include "misc.h"
@@ -44,95 +43,71 @@ enum Stages : i8 {
 
 namespace {
 
-#ifdef USE_AVX512
-// Load the Move, and the ExtMove value, into all lanes of 512-bit registers
-static void splat_extmove(const ExtMove& m, __m512i& move, __m512i& value) {
-    move  = _mm512_set1_epi32(m.raw());
-    value = _mm512_set1_epi32(m.value);
+// Sorts moves in descending order, moves with equal values keep their order. For the few
+// captures and evasions.
+void insertion_sort(ExtMove* begin, ExtMove* end) {
+
+    for (ExtMove* p = begin + 1; p < end; ++p)
+    {
+        ExtMove tmp = *p, *q;
+        for (q = p; q != begin && *(q - 1) < tmp; --q)
+            *q = *(q - 1);
+        *q = tmp;
+    }
 }
 
-// Sorts up to 16 moves.
-struct MoveSorter {
-    static constexpr int MAX_ELEMENTS = 16;
-    __m512i              sortedValues, sortedMoves;
+// Sorts the first move and all with a value from the limit on in descending order, moves with
+// equal values keep their order. The other moves follow, in the order that comes from
+// exchanging each sorted move in turn with the first one that stays. For the longer lists of
+// quiet moves: no branch depends on the values, which must be far below 2^23 for the keys.
+void partial_sort(ExtMove* begin, ExtMove* end, int limit) {
 
-    explicit MoveSorter(const ExtMove& first) {
-        splat_extmove(first, sortedMoves, sortedValues);
+    static_assert(MAX_MOVES <= 256);
+    using Block = i32 __attribute__((vector_size(32), may_alias));
 
-        // Set the uninitialized move values to INT_MIN, so that they sort less than any other move
-        sortedValues = _mm512_mask_set1_epi32(sortedValues, ~1, std::numeric_limits<int>::min());
-    }
+    const int          size = int(end - begin);
+    u8                 index[MAX_MOVES + 1];
+    ExtMove            moves[MAX_MOVES];
+    alignas(Block) i32 key[MAX_MOVES];
+    alignas(Block) i32 rank[MAX_MOVES];
 
-    void insert(const ExtMove& m) {
-        __m512i move, value;
-        splat_extmove(m, move, value);
-
-        // Mask of all elements except the insertion point
-        assert(m.value != std::numeric_limits<int>::min());
-        const u16 expand = _kadd_mask16(_mm512_cmplt_epi32_mask(sortedValues, value), -1);
-
-        sortedValues = _mm512_mask_expand_epi32(value, expand, sortedValues);
-        sortedMoves  = _mm512_mask_expand_epi32(move, expand, sortedMoves);
-    }
-
-    void write_sorted(ExtMove* moves, isize count) const {
-        static_assert(sizeof(ExtMove) == 8);
-        assert(count <= MAX_ELEMENTS);
-
-        // Because values and moves are stored separately, we need to reassemble the ExtMoves
-        auto write = [&](int offset, const __m512i indices) {
-            const isize storeCount = count - offset;
-
-            if (storeCount > 0)
-            {
-                const __m512i extMoves =
-                  _mm512_permutex2var_epi32(sortedMoves, indices, sortedValues);
-                _mm512_mask_storeu_epi64(moves + offset, (1 << storeCount) - 1, extMoves);
-            }
-        };
-
-        write(0, _mm512_setr_epi32(0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23));
-        write(8, _mm512_setr_epi32(8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31));
-    }
-};
-#endif
-
-
-// Sort moves in descending order up to and including a given limit.
-// The order of moves smaller than the limit is left unspecified.
-void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
-
-    if (end - begin <= 1)
-        return;
-
-    ExtMove *sortedEnd = begin, *p = begin + 1;
-
-#ifdef USE_AVX512
-    MoveSorter sorter(*begin);
-    for (; p < end; ++p)
+    // Find the moves to be sorted: the first one and all from the limit on
+    int count = 1;
+    index[0]  = 0;
+#pragma GCC unroll 4
+    for (int i = 1; i < size; ++i)
     {
-        if (p->value >= limit)
-        {
-            if (sortedEnd - begin + 1 >= MoveSorter::MAX_ELEMENTS)  // sorter full
-                break;
-
-            sorter.insert(*p);
-            *p = *++sortedEnd;
-        }
+        index[count] = u8(i);
+        count += begin[i].value >= limit;
     }
-    sorter.write_sorted(begin, sortedEnd - begin + 1);
-    // Use scalar implementation for any remaining elements
-#endif
 
-    for (; p < end; ++p)
-        if (p->value >= limit)
-        {
-            ExtMove tmp = *p, *q;
-            *p          = *++sortedEnd;
-            for (q = sortedEnd; q != begin && *(q - 1) < tmp; --q)
-                *q = *(q - 1);
-            *q = tmp;
-        }
+    // Take them out of the list. The keys hold the value and the reversed index: they are all
+    // different and keep the order of moves with equal values.
+#pragma GCC unroll 1
+    for (int i = 0; i < count; ++i)
+    {
+        const ExtMove m = begin[index[i]];
+        begin[index[i]] = begin[i];
+        moves[i]        = m;
+        key[i]          = m.value * 256 + 255 - i;
+        assert(key[i] >> 8 == m.value);
+    }
+
+    // The rank of a move is the number of greater keys, counted for eight moves at a time
+#pragma GCC unroll 1
+    for (int i = 0; i < count; i += 8)
+    {
+        const Block keys = reinterpret_cast<const Block&>(key[i]);
+        Block       greater{};
+#pragma GCC unroll 1
+        for (int k = 0; k < count; ++k)
+            greater -= key[k] > keys;
+        reinterpret_cast<Block&>(rank[i]) = greater;
+    }
+
+#pragma GCC unroll 1
+    for (int i = 0; i < count; ++i)
+        begin[rank[i]] = moves[i];
 }
 
 }  // namespace
@@ -321,7 +296,7 @@ dispatch:
         else
             endCur = generate_and_score<CAPTURES>();
 
-        partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
+        insertion_sort(cur, endCur);
 
         stage = first_stage;
         goto dispatch;
@@ -343,7 +318,7 @@ dispatch:
             cur    = endBadMoves;
             endCur = generate_and_score<QUIETS>();
 
-            partial_insertion_sort(cur, endCur, -3560 * depth);
+            partial_sort(cur, endCur, -3560 * depth);
 
             stage = GOOD_QUIET;
             [[fallthrough]];

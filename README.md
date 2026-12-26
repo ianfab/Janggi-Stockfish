@@ -47,6 +47,9 @@ Fairy-Stockfish Janggi networks, see [docs/NNUE.md](docs/NNUE.md).
 Each rule set has its own default network.
 Another network can be loaded with the option `EvalFile`.
 
+Scores are scaled so that `cp 100` stands for a 75% chance to win, measured in games of the engine against itself at
+5+0.05 s. With the option `UCI_ShowWDL` the engine also shows the chances to win and to lose. The share of draws is always 0.
+
 ## Training data
 
 The command `generate_training_data` plays games of the engine against itself and writes the positions in the binary

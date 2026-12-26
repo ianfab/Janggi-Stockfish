@@ -26,11 +26,11 @@
 
 namespace Stockfish {
 
-Score::Score(Value v, const Position& pos) {
+Score::Score(Value v) {
     assert(-VALUE_INFINITE < v && v < VALUE_INFINITE);
 
     if (!is_decisive(v))
-        score = InternalUnits{UCIEngine::to_cp(v, pos)};
+        score = InternalUnits{UCIEngine::to_cp(v)};
     else if (std::abs(v) <= VALUE_ADJUDICATED)
     {
         auto distance = VALUE_ADJUDICATED - std::abs(v);

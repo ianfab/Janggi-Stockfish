@@ -26,8 +26,6 @@
 
 namespace Stockfish {
 
-class Position;
-
 class Score {
    public:
     struct Mate {
@@ -45,7 +43,7 @@ class Score {
     };
 
     Score() = default;
-    Score(Value v, const Position& pos);
+    explicit Score(Value v);
 
     template<typename T>
     bool is() const {

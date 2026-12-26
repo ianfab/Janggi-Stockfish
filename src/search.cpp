@@ -228,7 +228,7 @@ void Search::Worker::start_searching() {
         Value rootResult = rootPos.checkers() ? -VALUE_MATE : VALUE_DRAW;
         if (!rootPos.checkers())
             rootPos.is_game_end(rootResult, 0);
-        main_manager()->updates.onUpdateNoMoves({0, {rootResult, rootPos}});
+        main_manager()->updates.onUpdateNoMoves({0, Score(rootResult)});
         main_manager()->updates.onBestmove(UCIEngine::move(Move::none()), "");
         return;
     }
@@ -2050,7 +2050,6 @@ void SearchManager::output_pv(Search::Worker&           worker,
 
     const auto nodes     = threads.nodes_searched();
     auto&      rootMoves = worker.rootMoves;
-    auto&      pos       = worker.rootPos;
     usize      multiPV   = std::min(usize(worker.options["MultiPV"]), rootMoves.size());
 
     for (usize i = 0; i < multiPV; ++i)
@@ -2074,7 +2073,7 @@ void SearchManager::output_pv(Search::Worker&           worker,
         if (!pv.empty())
             pv.pop_back();
 
-        auto wdl = worker.options["UCI_ShowWDL"] ? UCIEngine::wdl(v, pos) : "";
+        auto wdl = worker.options["UCI_ShowWDL"] ? UCIEngine::wdl(v) : "";
 
         // Scores cannot be both exact and inexact
         assert(!(rootMoves[i].inexactLower && rootMoves[i].inexactUpper));
@@ -2087,7 +2086,7 @@ void SearchManager::output_pv(Search::Worker&           worker,
         info.depth    = d;
         info.selDepth = rootMoves[i].selDepth;
         info.multiPV  = i + 1;
-        info.score    = {v, pos};
+        info.score    = Score(v);
         info.wdl      = wdl;
 
         // Previous scores are exact, even though their flags may say otherwise

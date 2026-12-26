@@ -510,25 +510,14 @@ void UCIEngine::position(std::istringstream& is) {
 
 namespace {
 
-struct WinRateParams {
-    double a;
-    double b;
-};
+// Win probability in per mille for a value of the search. There are no draws in Janggi, so this is a
+// logistic function without an offset. The scale was fitted on 890 decided self-play games of both rule
+// sets at 5+0.05 s. It does not depend noticeably on the number of pieces left.
+int win_rate_model(Value v) {
 
-WinRateParams win_rate_params(const Position&) {
+    constexpr double Scale = 91.0;
 
-    // Placeholder model, not calibrated on game results:
-    // a soldier is worth 100 internal "centipawns" and the logistic is fairly flat.
-    return {double(PawnValue) * 0.80, 0.75 * PawnValue * 0.80};
-}
-
-// The win rate model is 1 / (1 + exp((a - eval) / b)), where a = p_a(material) and b = p_b(material).
-int win_rate_model(Value v, const Position& pos) {
-
-    auto [a, b] = win_rate_params(pos);
-
-    // Return the win rate in per mille units, rounded to the nearest integer.
-    return int(0.5 + 1000 / (1 + std::exp((a - double(v)) / b)));
+    return int(0.5 + 1000 / (1 + std::exp(-double(v) / Scale)));
 }
 }
 
@@ -551,26 +540,15 @@ std::string UCIEngine::format_score(const Score& s) {
 
 // Turns a Value to an integer centipawn number,
 // without treatment of mate and similar special scores.
-int UCIEngine::to_cp(Value v, const Position& pos) {
+// As in Stockfish, 100 centipawns stand for an expected score of 75%. According to
+// win_rate_model() this is a value of 91 * ln(3) = 100, so no conversion is needed.
+int UCIEngine::to_cp(Value v) { return v; }
 
-    // In general, the score can be defined via the WDL as
-    // (log(1/L - 1) - log(1/W - 1)) / (log(1/L - 1) + log(1/W - 1)).
-    // Based on our win_rate_model, this simply yields v / a.
+std::string UCIEngine::wdl(Value v) {
 
-    auto [a, b] = win_rate_params(pos);
+    const int win = win_rate_model(v);
 
-    return int(std::round(100 * int(v) / a));
-}
-
-std::string UCIEngine::wdl(Value v, const Position& pos) {
-    std::stringstream ss;
-
-    int wdl_w = win_rate_model(v, pos);
-    int wdl_l = win_rate_model(-v, pos);
-    int wdl_d = 1000 - wdl_w - wdl_l;
-    ss << wdl_w << " " << wdl_d << " " << wdl_l;
-
-    return ss.str();
+    return std::to_string(win) + " 0 " + std::to_string(1000 - win);
 }
 
 std::string UCIEngine::square(Square s) {

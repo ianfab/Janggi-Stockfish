@@ -29,22 +29,9 @@ class Position;
 
 namespace Eval {
 
-// Hand-crafted evaluation: material + piece-square tables.
-//
-// The evaluation is intentionally kept behind the single function evaluate() so that
-// a neural network can be plugged back in later: Position::do_move() already records
-// the changed pieces in StateInfo::dirtyPiece (see types.h), which is what an
-// incremental NNUE accumulator needs.
-
-// Piece-square tables (including the material value), from the owner's point of view.
-// Filled by init(), which must be called at startup before any Position is set.
-extern Value PSQ[PIECE_NB][SQUARE_NB];
-
-void init();
-
 std::string trace(const Position& pos);
 
-// Static evaluation from the side to move's point of view
+// Static evaluation of the network from the side to move's point of view
 Value evaluate(const Position& pos);
 
 }  // namespace Eval

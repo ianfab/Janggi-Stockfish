@@ -80,9 +80,6 @@ struct RefreshCache {
     RefreshEntry entry[COLOR_NB][9];  // [perspective][general square bucket]
 };
 
-// Global switch ("Use NNUE" option)
-extern bool use;
-
 // True if a network is loaded
 bool loaded();
 
@@ -98,8 +95,6 @@ load(const std::string& evalFile, const std::string& binaryDirectory, bool* ok =
 // Changes whenever another network is installed (accumulators computed before are then invalid)
 u32 generation();
 
-// True if the net can evaluate this position (network loaded, both generals in their palace)
-bool applicable(const Position& pos);
 
 // Network output from the side to move's point of view in internal units
 // (as Fairy-Stockfish: 208 == one soldier-ish "pawn"). 'adjusted' mixes PSQT and

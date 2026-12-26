@@ -29,7 +29,6 @@
 #include <string_view>
 
 #include "bitboard.h"
-#include "evaluate.h"
 #include "misc.h"
 #include "movegen.h"
 #include "types.h"
@@ -931,18 +930,6 @@ Value convert_mate_value(Value v, int ply) {
     return v == VALUE_MATE ? VALUE_ADJUDICATED - ply : v == -VALUE_MATE ? -VALUE_ADJUDICATED + ply : v;
 }
 }  // namespace
-
-// Computed from scratch: only the evaluation without a network and the "eval" command need it.
-Value Position::psq_score() const {
-    Value v = 0;
-    for (Bitboard b = pieces(); b;)
-    {
-        const Square s  = pop_lsb(b);
-        const Piece  pc = piece_on(s);
-        v += color_of(pc) == sideToMove ? Eval::PSQ[pc][s] : -Eval::PSQ[pc][s];
-    }
-    return v;
-}
 
 bool Position::is_immediate_game_end() const {
     return st->pliesFromNull > 0

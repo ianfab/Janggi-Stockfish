@@ -175,7 +175,6 @@ class Position {
     Value non_pawn_material(Color c) const;
     Value non_pawn_material() const;
     int   rep_window() const;
-    Value psq_score() const;  // piece-square score from the side to move's point of view
 
     // Game end adjudication (repetition, perpetual check, bikjang, 50-move rule).
     // Returns true if the game ends here and sets 'result' from the side to move's

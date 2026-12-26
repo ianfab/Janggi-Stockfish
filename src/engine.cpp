@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
 #include <filesystem>
 #include <iosfwd>
 #include <memory>
@@ -120,12 +121,6 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
                                 return netFollowsVariant ? load_network() : std::nullopt;
                             }));
 
-    options.add(  //
-      "Use NNUE", Option(true, [](const Option& o) {
-          Eval::NNUE::use = bool(o);
-          return std::nullopt;
-      }));
-
     // The default networks (one per rule set) are embedded into the binary
     options.add(  //
       "EvalFile", Option(Eval::NNUE::EvalFileAuto, [this](const Option&) {
@@ -178,6 +173,15 @@ std::optional<std::string> Engine::load_network() {
     return msg;
 }
 
+// Without a network there is nothing to evaluate positions with
+void Engine::verify_network() const {
+    if (Eval::NNUE::loaded())
+        return;
+    sync_cout << "info string ERROR: no network is loaded, set the option EvalFile to a network file"
+              << sync_endl;
+    std::exit(EXIT_FAILURE);
+}
+
 // Selects the rule set; the current position is set up again since some state depends on it
 void Engine::set_rules(bool modern) {
     GameRules = Rules{};
@@ -198,6 +202,7 @@ Engine::perft(const std::string& fen, Depth depth) {
 
 void Engine::go(Search::LimitsType& limits) {
     assert(limits.perft == 0);
+    verify_network();
 
     threads.start_thinking(pos, limits);
 }
@@ -300,6 +305,8 @@ void Engine::set_ponderhit(bool b) { threads.main_manager()->ponder = b; }
 // utility functions
 
 void Engine::trace_eval() const {
+    verify_network();
+
     std::unique_ptr<Position> p = std::make_unique<Position>();
     p->set(pos.fen());
 

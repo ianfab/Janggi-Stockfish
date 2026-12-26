@@ -21,7 +21,6 @@
 #include <utility>
 
 #include "attacks.h"
-#include "evaluate.h"
 #include "misc.h"
 #include "position.h"
 #include "tune.h"
@@ -41,7 +40,6 @@ int main(int argc, char* argv[]) {
     std::cout << engine_info() << std::endl;
 
     Attacks::init();
-    Eval::init();
     Position::init();
 
     auto cli = CommandLine(argc, argv);

@@ -49,8 +49,6 @@ NNUE_INCBIN(gEmbeddedModernData, gEmbeddedModernEnd, NNUE_MODERN_NET)
 
 namespace Stockfish::Eval::NNUE {
 
-bool use = true;
-
 namespace {
 
 constexpr u32 FileVersion = 0x7AF32F20;
@@ -945,15 +943,6 @@ load(const std::string& evalFile, const std::string& binaryDirectory, bool* ok) 
     return "info string ERROR: network file " + evalFile + " not found";
 }
 
-bool applicable(const Position& pos) {
-    if (!net || !use)
-        return false;
-    for (Color c : {WHITE, BLACK})
-        if (pos.count<KING>(c) != 1 || T.kingBucket[c][pos.king_square(c)] < 0)
-            return false;
-    return true;
-}
-
 namespace {
 
 template<int PB>
@@ -1004,7 +993,7 @@ Value evaluate_impl(const Position& pos, bool adjusted) {
 
 Value evaluate(const Position& pos, bool adjusted) {
 
-    assert(applicable(pos));
+    assert(loaded());
 
     return net->buckets == 16 ? evaluate_impl<16>(pos, adjusted)
                               : evaluate_impl<8>(pos, adjusted);
@@ -1013,17 +1002,6 @@ Value evaluate(const Position& pos, bool adjusted) {
 std::string trace(const Position& pos) {
 
     std::ostringstream ss;
-    if (!net)
-    {
-        ss << "NNUE: no network loaded\n";
-        return ss.str();
-    }
-    if (!applicable(pos))
-    {
-        ss << "NNUE: not applicable to this position\n";
-        return ss.str();
-    }
-
     evaluate(pos, false);  // brings the accumulators up to date
     const Accumulator& a   = pos.state()->acc;
     const Color        stm = pos.side_to_move();

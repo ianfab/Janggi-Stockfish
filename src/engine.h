@@ -98,6 +98,7 @@ class Engine {
 
     // utility functions
 
+    void verify_network() const;
     void trace_eval() const;
 
     const OptionsMap& get_options() const;

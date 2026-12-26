@@ -98,8 +98,7 @@ struct Stack {
 };
 
 struct Network {
-    int buckets;       // layer stacks = PSQT buckets of this net: 8 or 16
-    int colourStride;  // added to the bucket if Black is to move: 0 (8 stacks) or 8 (16 stacks)
+    int buckets;  // layer stacks = PSQT buckets of this net: 8 or 16, see bucket_of
     alignas(64) i16 ftBias[FtHalfDims];
     alignas(64) i16 ftWeight[FtInputDims * FtHalfDims];
     alignas(64) i32 psqtWeight[FtInputDims * MaxBuckets];  // rows of 'buckets' values
@@ -729,17 +728,14 @@ inline int propagate(const Network& n, int bucket, const Input& in) {
     return fc2(L, h2);
 }
 
-// Layer-stack / PSQT bucket: 4 material buckets x 2 (the side to move wins the material count right now, komi
-// included) x, for 16-stack nets, the side to move. -DNNUE_OLD_BUCKETS selects 8 pure material buckets for 8-stack
-// nets.
-inline int bucket_of(const Position& pos) {
-#ifdef NNUE_OLD_BUCKETS
-    if (net->buckets == 8)
-        return std::min((popcount(pos.pieces()) - 1) * 8 / MaxPieces, 7);
-#endif
-    const int material = std::min((popcount(pos.pieces()) - 1) * 4 / MaxPieces, 3);
-    return material + 4 * (pos.material_counting_result() > 0)
-         + int(pos.side_to_move()) * net->colourStride;
+// Layer-stack / PSQT bucket. 16 stacks: 4 material buckets x (the side to move wins the material count
+// right now, komi included) x side to move. 8 stacks: 8 material buckets, as in Fairy-Stockfish.
+inline int bucket_of(const Position& pos, int buckets) {
+    const int pieces = popcount(pos.pieces()) - 1;
+    if (buckets == 8)
+        return std::min(pieces * 8 / MaxPieces, 7);
+    return std::min(pieces * 4 / MaxPieces, 3) + 4 * (pos.material_counting_result() > 0)
+         + 8 * int(pos.side_to_move());
 }
 
 // psqt part for bucket b (C-style truncating division, as in FSF)
@@ -815,8 +811,7 @@ bool parse(const u8* data, usize size, Network& n, std::string& err) {
         return false;
     }
 
-    n.buckets      = hash == FileHash16 ? 16 : 8;
-    n.colourStride = hash == FileHash16 ? 8 : 0;
+    n.buckets = hash == FileHash16 ? 16 : 8;
 
     r.read(n.ftBias, FtHalfDims);
     r.read(n.ftWeight, usize(FtInputDims) * FtHalfDims);
@@ -991,7 +986,7 @@ Value evaluate_impl(const Position& pos, bool adjusted) {
 #endif
     const Accumulator& a   = pos.state()->acc;
     const Color        stm = pos.side_to_move();
-    const int          b   = bucket_of(pos);
+    const int          b   = bucket_of(pos, PB);
 
     Input in;
     transform(a, stm, in);
@@ -1032,7 +1027,7 @@ std::string trace(const Position& pos) {
     evaluate(pos, false);  // brings the accumulators up to date
     const Accumulator& a   = pos.state()->acc;
     const Color        stm = pos.side_to_move();
-    const int          cur = bucket_of(pos);
+    const int          cur = bucket_of(pos, net->buckets);
 
     Input in;
     transform(a, stm, in);

@@ -41,7 +41,7 @@ namespace Eval::NNUE {
     #define NNUE_DEFAULT_NET "janggi-fsfhka9x10-k03a-20261223-ca9e72a9.nnue"
 #endif
 #ifndef NNUE_MODERN_NET
-    #define NNUE_MODERN_NET "janggi-fsfhka9x10-j08a-20261204-ae450051.nnue"
+    #define NNUE_MODERN_NET "janggi-fsfhka9x10-j08a16-20261226-46dca1b2.nnue"
 #endif
 constexpr const char* EvalFileDefaultName = NNUE_DEFAULT_NET;  // janggi
 constexpr const char* EvalFileModernName  = NNUE_MODERN_NET;   // janggimodern

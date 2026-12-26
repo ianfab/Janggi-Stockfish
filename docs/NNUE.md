@@ -36,10 +36,12 @@ three features. A pass changes none.
 
 The stack also selects the PSQT bucket. With `n` pieces on the board, generals included:
 
-* 8 stacks: `min((n - 1) / 8, 3)`, plus 4 if the side to move would win by counting
-* 16 stacks: as with 8 stacks, plus 8 if Black is to move
+* 16 stacks: `min((n - 1) / 8, 3)`, plus 4 if the side to move would win by counting, plus 8 if Black is to move
+* 8 stacks: `min((n - 1) / 4, 7)`, as in Fairy-Stockfish
 
-The number of stacks is recognised by the hash in the header of the file.
+The default networks of both rule sets have 16 stacks. The number of stacks is recognised by the hash in the header of
+the file: with 16 stacks it is the hash of Fairy-Stockfish xor `0x4B303316`. Fairy-Stockfish cannot load these files,
+but its Janggi networks can be used here with the option `EvalFile`.
 
 ## File
 
@@ -55,3 +57,10 @@ each layer stack:
   i32 bias[32], i8 weight[32][32]      only the first 16 columns are used
   i32 bias[1],  i8 weight[1][32]
 ```
+
+## Training
+
+Networks are trained with [variant-nnue-pytorch](https://github.com/ianfab/variant-nnue-pytorch), from data that the
+engine generates itself (see the [README](../README.md#training-data)). The data format is the one of Fairy-Stockfish.
+The trainer needs the option `--buckets=janggi` for networks with 16 stacks. Without it the result has 8 stacks and also
+works in Fairy-Stockfish. The guide `docs/janggi.md` in that repository contains the settings for Janggi.

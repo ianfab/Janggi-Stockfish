@@ -4,8 +4,8 @@
   tests/nnue_exact.py [--engine src/stockfish] [--net NET] [--games 6] [--plies 120] [--evalfile]
 
 Plays random games with the engine (legal moves from `go perft 1`), and on sampled positions compares
-the per-bucket PSQT / positional / total values printed by the engine's `eval` command (all 8 layer
-stacks) with fsf_nnue_ref.py. The engine uses the embedded net unless --evalfile is given
+the per-bucket PSQT / positional / total values printed by the engine's `eval` command (all layer
+stacks) and the selected stack with fsf_nnue_ref.py. The engine uses the embedded net unless --evalfile is given
 (then NET is loaded through the EvalFile option, which also tests the file loader). Exit status 1 on any
 mismatch.
 """
@@ -55,7 +55,8 @@ class Engine:
             m = re.match(r'NNUE bucket (\d+) psqt (-?\d+) positional (-?\d+) total (-?\d+)', l)
             if m:
                 rows[int(m.group(1))] = tuple(int(x) for x in m.groups()[1:])
-        return rows
+        raw = next(int(l.split()[2]) for l in o if l.startswith('NNUE evaluation')) if rows else None
+        return rows, raw
 
 
 def main():
@@ -80,7 +81,7 @@ def main():
             mv = e.moves(fen)
             if not mv: break
             if ply % 3 == 0 or len(mv) < 8:
-                rows = e.eval(fen)
+                rows, raw = e.eval(fen)
                 if rows:
                     ref = R.evaluate(net, fen)
                     n += 1
@@ -93,6 +94,9 @@ def main():
                             ok = False
                             print('MISMATCH', fen, 'bucket', b, 'engine', rows.get(b), 'ref', exp)
                             break
+                    if ok and raw != ref['value']:
+                        ok = False
+                        print('MISMATCH', fen, 'selected stack: engine', raw, 'ref', ref['bucket'], ref['value'])
                     bad += not ok
             fen = e.fen_after(fen, random.choice(mv))
     print(f'checked {n} positions x {R.LAYER_STACKS} buckets, {bad} mismatches')

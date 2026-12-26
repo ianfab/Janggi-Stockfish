@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Standalone reference evaluator for the Fairy-Stockfish Janggi NNUE net
-(HalfKAv2 'Friend' variant, 512x2 -> 16 -> 32 -> 1, 8 layer stacks, 8 PSQT buckets).
+"""Standalone reference evaluator for the Janggi NNUE nets (HalfKAv2 'Friend' variant,
+512x2 -> 16 -> 32 -> 1) with 8 (Fairy-Stockfish) or 16 layer stacks and PSQT buckets.
 
 Usage:
   fsf_nnue_ref.py NET [FEN ...]       # prints raw (internal-unit) eval per bucket
@@ -22,6 +22,7 @@ DIMS = KING_SQUARES * PIECE_IDX   # 10530
 OUTPUT_SCALE = 16
 WEIGHT_SCALE_BITS = 6
 MAX_PIECES = 32            # nnueMaxPieces (pieces in janggi start FEN)
+COUNT_VALUE = {'r': 13, 'c': 7, 'p': 2, 'n': 5, 'b': 3, 'a': 3, 'k': 0}   # material counting
 
 # order of piece types in the feature layout (== ascending FSF PieceType enum, king last)
 PIECE_ORDER = {'r': 0, 'c': 1, 'p': 2, 'n': 3, 'b': 4, 'a': 5, 'k': 6}
@@ -128,6 +129,14 @@ def tdiv(a, b):  # C-style truncating division
     return int(a / b) if abs(a) < 2**52 else -((-a) // b if a < 0 else -(a // b))
 
 
+def bucket_of(pcs, stm):
+    if LAYER_STACKS == 8:
+        return min((len(pcs) - 1) * 8 // MAX_PIECES, 7)
+    diff = sum(COUNT_VALUE[t] * (1 - 2 * c) for _, c, t in pcs)
+    wins = (diff > 1.5) == (stm == 0)          # komi 1.5 for Black, no draws
+    return min((len(pcs) - 1) * 4 // MAX_PIECES, 3) + 4 * wins + 8 * stm
+
+
 def evaluate(net, fen, adjusted=False, npm_diff=0, all_buckets=False):
     pcs, stm = parse_fen(fen)
     acc, psq = {}, {}
@@ -138,7 +147,7 @@ def evaluate(net, fen, adjusted=False, npm_diff=0, all_buckets=False):
         psq[persp] = net['psqt_w'][idx].astype(np.int64).sum(0)  # int32 accumulate
     order = (stm, 1 - stm)
     x0 = np.concatenate([np.clip(acc[order[0]], 0, 127), np.clip(acc[order[1]], 0, 127)]).astype(np.int64)
-    bucket = min((len(pcs) - 1) * 8 // MAX_PIECES, 7)
+    bucket = bucket_of(pcs, stm)
     res = []
     for b in range(LAYER_STACKS):
         (b0, w0), (b1, w1), (b2, w2) = net['stacks'][b]

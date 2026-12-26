@@ -1408,7 +1408,7 @@ misc.o: compile_date := $(COMPILER_DATE)
 # nnue_l1=1024 builds the 1024-wide feature transformer variant (default 512); such a binary embeds
 # no net unless one is given with net=<file in src/>, otherwise load it with EvalFile.
 NET_FILE = janggi-fsfhka9x10-k03a-20261223-ca9e72a9.nnue
-NET_FILE_MODERN = janggi-fsfhka9x10-j08a-20261204-ae450051.nnue
+NET_FILE_MODERN = janggi-fsfhka9x10-j08a16-20261226-46dca1b2.nnue
 ifneq ($(nnue_l1),)
 CXXFLAGS += -DNNUE_L1=$(nnue_l1)
 ifeq ($(net),)

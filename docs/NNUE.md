@@ -60,7 +60,12 @@ each layer stack:
 
 ## Training
 
-Networks are trained with [variant-nnue-pytorch](https://github.com/ianfab/variant-nnue-pytorch), from data that the
-engine generates itself (see the [README](../README.md#training-data)). The data format is the one of Fairy-Stockfish.
-The trainer needs the option `--buckets=janggi` for networks with 16 stacks. Without it the result has 8 stacks and also
-works in Fairy-Stockfish. The guide `docs/janggi.md` in that repository contains the settings for Janggi.
+Networks are trained with the branch
+[janggi-buckets](https://github.com/fairy-stockfish/variant-nnue-pytorch/tree/janggi-buckets) of variant-nnue-pytorch,
+from data that the engine generates itself (see the [README](../README.md#training-data)). The data format is the one
+of Fairy-Stockfish. The guide
+[docs/janggi.md](https://github.com/fairy-stockfish/variant-nnue-pytorch/blob/janggi-buckets/docs/janggi.md) in that
+branch contains the settings and commands for Janggi.
+
+The option `--buckets=janggi`, which only exists in that branch, trains networks with 16 stacks. Without it the result
+has 8 stacks and also works in Fairy-Stockfish.

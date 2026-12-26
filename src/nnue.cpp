@@ -27,6 +27,7 @@
 #include <iostream>
 #include <iterator>
 #include <sstream>
+#include <type_traits>
 #include <vector>
 
 #include "memory.h"
@@ -202,20 +203,16 @@ struct Tables {
 const Tables T;
 
 #if defined(USE_AVX2) && !defined(USE_AVX512)
-// For every 8-bit mask the indices of its set bits (padded), for branchless compaction
+// For every 8-bit mask the indices of its set bits, one byte each (padded), for branchless compaction
 struct NnzTable {
-    alignas(16) u16 idx[256][8];
-    u8 count[256];
+    u64 idx[256];
     NnzTable() {
         for (int m = 0; m < 256; ++m)
         {
-            int n = 0;
-            for (int b = 0; b < 8; ++b)
+            idx[m] = 0;
+            for (int b = 0, n = 0; b < 8; ++b)
                 if (m & (1 << b))
-                    idx[m][n++] = u16(b);
-            count[m] = u8(n);
-            for (; n < 8; ++n)
-                idx[m][n] = 0;
+                    idx[m] |= u64(b) << (8 * n++);
         }
     }
 };
@@ -480,7 +477,7 @@ void update_accumulator(const Position& pos, Color persp) {
 #if defined(USE_AVX512)
 using NnzIndex = u32;  // as written by vpcompressd
 #else
-using NnzIndex = u16;
+using NnzIndex = std::conditional_t<L0In / 4 <= 256, u8, u16>;
 #endif
 
 struct Input {
@@ -697,9 +694,10 @@ inline void transform(const Accumulator& a, Color stm, Input& in) {
     int           n     = 0;
 #elif defined(USE_AVX2)
     const __m256i zero  = _mm256_setzero_si256();
-    const __m128i step  = _mm_set1_epi16(8);
-    __m128i       base  = _mm_setzero_si128();
-    int           n     = 0;
+    // Index of the next chunk, in every byte if the indices are bytes
+    constexpr u64 Ones  = sizeof(NnzIndex) == 1 ? 0x0101010101010101ULL : 1;
+    u64           base  = 0;
+    NnzIndex*     idx   = in.idx;  // where to write the next index
 #endif
     for (int p = 0; p < 2; ++p)
     {
@@ -729,18 +727,25 @@ inline void transform(const Accumulator& a, Color stm, Input& in) {
             // chunks are non-negative as int32 (all bytes <= 127)
             const unsigned m =
               unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(r, zero))));
-            const __m128i t = _mm_load_si128(reinterpret_cast<const __m128i*>(NT.idx[m]));
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(in.idx + n), _mm_add_epi16(t, base));
-            n    += NT.count[m];
-            base  = _mm_add_epi16(base, step);
+            if constexpr (sizeof(NnzIndex) == 1)
+                _mm_storel_epi64(reinterpret_cast<__m128i*>(idx), _mm_cvtsi64_si128(i64(NT.idx[m] + base)));
+            else
+            {
+                const __m128i t = _mm_cvtepu8_epi16(_mm_cvtsi64_si128(i64(NT.idx[m])));
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(idx), _mm_add_epi16(t, _mm_set1_epi16(i16(base))));
+            }
+            idx  += _mm_popcnt_u32(m);
+            base += 8 * Ones;
         }
 #else
         for (int j = 0; j < FtHalfDims; ++j)
             o[j] = u8(std::clamp<int>(acc[j], 0, 127));
 #endif
     }
-#if defined(USE_AVX512) || defined(USE_AVX2)
+#if defined(USE_AVX512)
     in.n = n;
+#elif defined(USE_AVX2)
+    in.n = int(idx - in.idx);
 #endif
 }
 

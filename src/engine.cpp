@@ -102,12 +102,6 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 
     options.add("nodestime", Option(0, 0, 10000));
 
-    options.add("UCI_LimitStrength", Option(false));
-
-    options.add("UCI_Elo",
-                Option(Stockfish::Search::Skill::LowestElo, Stockfish::Search::Skill::LowestElo,
-                       Stockfish::Search::Skill::HighestElo));
-
     options.add("UCI_ShowWDL", Option(false));
 
     // Rule set, as in Fairy-Stockfish's UCI_Variant (see docs/RULES.md)

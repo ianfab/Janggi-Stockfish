@@ -85,7 +85,7 @@ OTHER_SRCS = universal/entry_x86.cpp universal/entry_arm64.cpp universal/entry_r
 
 HEADERS = gensfen.h attacks.h benchmark.h bitboard.h evaluate.h misc.h movegen.h movepick.h history.h \
 		position.h search.h thread.h thread_native.h timeman.h \
-		tt.h tune.h types.h uci.h ucioption.h perft.h engine.h score.h numa.h memory.h shm.h shm_unix.h nnue.h nnue_embed.h
+		tt.h tune.h types.h uci.h ucioption.h perft.h engine.h score.h numa.h memory.h nnue.h nnue_embed.h
 
 OBJS = $(notdir $(SRCS:.cpp=.o))
 
@@ -127,7 +127,6 @@ SOURCE_DIRS =
 # lsx = yes/no        --- -mlsx              --- Use Loongson SIMD eXtension
 # lasx = yes/no       --- -mlasx             --- Use Loongson Advanced SIMD eXtension
 # relaxedsimd = y/n   --- -mrelaxed-simd     --- Use WebAssembly relaxed SIMD extension
-# syzygy = yes/no     --- -DNO_TABLEBASES    --- Support Syzygy tablebase probing
 #
 # Note that Makefile is space sensitive, so when adding new architectures
 # or modifying existing flags, you have to make sure there are no extra spaces
@@ -193,7 +192,6 @@ rva23 = no
 lsx = no
 lasx = no
 relaxedsimd = no
-syzygy = yes
 STRIP = strip
 
 ifneq ($(shell which clang-format-20 2> /dev/null),)
@@ -405,7 +403,6 @@ ifeq ($(ARCH),wasm32)
 	sse2 = yes
 	ssse3 = yes
 	sse41 = yes
-	syzygy = no
 endif
 
 ifeq ($(ARCH),wasm32-relaxed-simd)
@@ -415,7 +412,6 @@ ifeq ($(ARCH),wasm32-relaxed-simd)
 	ssse3 = yes
 	sse41 = yes
 	relaxedsimd = yes
-	syzygy = no
 endif
 
 ifeq ($(ARCH),ppc-32)
@@ -692,19 +688,6 @@ ifneq ($(OS),Android)
 		ifneq ($(COMP),ndk)
 		ifneq ($(arch),wasm32)
 			LDFLAGS += -lpthread
-
-			add_lrt = yes
-			ifeq ($(target_windows),yes)
-				add_lrt = no
-			endif
-
-			ifeq ($(TARGET_KERNEL),Darwin)
-				add_lrt = no
-			endif
-
-			ifeq ($(add_lrt),yes)
-				LDFLAGS += -lrt
-			endif
 		endif
 		endif
 	endif
@@ -903,11 +886,6 @@ ifeq ($(pext),yes)
 	endif
 endif
 
-### Syzygy tablebases
-ifeq ($(syzygy),no)
-	CXXFLAGS += -DNO_TABLEBASES
-endif
-
 ### 3.8.1 Try to include git info for versioning
 GIT_SHA       := $(shell git rev-parse HEAD 2>/dev/null | cut -c 1-8 || true)
 GIT_DATE      := $(shell git show -s --date=format:%Y%m%d --format=%cd HEAD 2>/dev/null || true)
@@ -1006,7 +984,6 @@ help:
 	echo "help                    > Display architecture details" && \
 	echo "profile-build           > standard build with profile-guided optimization" && \
 	echo "build                   > skip profile-guided optimization" && \
-	echo "macos-lipo              > macOS x86-64 + Apple silicon universal binary" && \
 	echo "net                     > (no-op) the network is part of the repository" && \
 	echo "strip                   > Strip executable" && \
 	echo "install                 > Install executable" && \
@@ -1077,7 +1054,7 @@ ifneq ($(SUPPORTED_ARCH), true)
 endif
 
 
-.PHONY: help analyze build profile-build macos-lipo strip install clean net \
+.PHONY: help analyze build profile-build strip install clean net \
 	objclean profileclean config-sanity \
 	icx-profile-use icx-profile-make \
 	gcc-profile-use gcc-profile-make \
@@ -1108,26 +1085,6 @@ profile-build: net config-sanity objclean profileclean
 	$(MAKE) ARCH=$(ARCH) COMP=$(COMP) profileclean
 endif
 
-# Default network filename, read from evaluate.h's EvalFileDefaultName.
-macos-lipo: NNUE_NET = $(shell grep -oE 'nn-[0-9a-f]+\.nnue' evaluate.h | head -1)
-macos-lipo:
-	@echo ""
-	@echo "Step 1/4. Building x86-64 slice (network shared from Apple-silicon slice) ..."
-	CXXFLAGS="-arch x86_64" $(MAKE) build ARCH=x86-64-universal COMP=$(COMP) MACOS_X86_SLICE=1
-	mv $(EXE) $(EXE)-x86_64
-	@echo ""
-	@echo "Step 2/4. Building Apple silicon slice ..."
-	$(MAKE) profile-build ARCH=apple-silicon COMP=$(COMP)
-	mv $(EXE) $(EXE)-arm64
-	@echo ""
-	@echo "Step 3/4. Combining slices and locating the embedded network ..."
-	lipo -create $(EXE)-x86_64 $(EXE)-arm64 -output $(EXE)
-	"$(SHELL)" universal/patch_x86_slice.sh $(EXE) $(EXE)-x86_64 $(NNUE_NET)
-	@echo ""
-	@echo "Step 4/4. Re-combining slices with the patched x86-64 slice ..."
-	lipo -create $(EXE)-x86_64 $(EXE)-arm64 -output $(EXE)
-	@rm -f $(EXE)-x86_64 $(EXE)-arm64
-	@echo "Universal macOS binary built: $(EXE)"
 
 ifeq ($(TARGET_KERNEL),Darwin)
 # Apple uses ld64 which doesn't have --save-temps
@@ -1269,7 +1226,6 @@ config-sanity: net
 	echo "arm_version: '$(arm_version)'" && \
 	echo "lsx: '$(lsx)'" && \
 	echo "lasx: '$(lasx)'" && \
-	echo "syzygy: '$(syzygy)'" && \
 	echo "target_windows: '$(target_windows)'" && \
 	echo "" && \
 	echo "Flags:" && \
@@ -1305,7 +1261,6 @@ config-sanity: net
 	(test "$(neon)" = "yes" || test "$(neon)" = "no") && \
 	(test "$(lsx)" = "yes" || test "$(lsx)" = "no") && \
 	(test "$(lasx)" = "yes" || test "$(lasx)" = "no") && \
-	(test "$(syzygy)" = "yes" || test "$(syzygy)" = "no") && \
 	(test "$(comp)" = "gcc" || test "$(comp)" = "icx" || test "$(comp)" = "mingw" || \
 	 test "$(comp)" = "clang" || test "$(comp)" = "armv7a-linux-androideabi16-clang" || \
 	 test "$(comp)" = "aarch64-linux-android21-clang")
@@ -1506,7 +1461,7 @@ else ifeq ($(TARGET_KERNEL)$(target_windows),Linux)
   ifeq ($(COMP),ndk)
     UNIVERSAL_FINAL_FLAGS += -static
   else
-    UNIVERSAL_FINAL_FLAGS += -lrt -lpthread
+    UNIVERSAL_FINAL_FLAGS += -lpthread
   endif
 else    # windows
   UNIVERSAL_FINAL_FLAGS += -Wl,--allow-multiple-definition -static
@@ -1534,14 +1489,7 @@ else
   arch-ldflags = -Wl,--defsym=main=$(call arch-mangled,$(1))
 endif
 
-# macos-lipo sets MACOS_X86_SLICE=1 when building the x86-64 slice so that the
-# slice reads the network out of the Apple-silicon slice instead of embedding
-# its own copy (see universal/nnue_embed.cpp and universal/patch_x86_slice.sh).
-ifeq ($(MACOS_X86_SLICE),1)
-  SLICE_DEF := -DUNIVERSAL_BINARY_MACOS_X86_SLICE
-endif
-
-arch-cxxflags   = -DStockfish=$(call arch-namespace,$(1)) -DUNIVERSAL_BINARY $(SLICE_DEF) \
+arch-cxxflags   = -DStockfish=$(call arch-namespace,$(1)) -DUNIVERSAL_BINARY \
                   $(SLICE_MAIN_SHIM) -Wno-c++26-extensions -Wno-c23-extensions
 
 UOBJ_TGT ?= universal-object-pgo

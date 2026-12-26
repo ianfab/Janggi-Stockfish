@@ -73,11 +73,6 @@ enum Dir {
     DIR_W
 };
 
-template<int D>
-inline Square first_blocker(Bitboard b) {
-    return D < 2 ? lsb(b) : msb(b);
-}
-
 // All squares up to and including the lowest one of b, the whole board if b is empty.
 // b ^ (b - 1) on 64-bit halves, for the same reason as pop_lsb()
 inline Bitboard up_to_lsb(Bitboard b) {

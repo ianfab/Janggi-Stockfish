@@ -37,7 +37,6 @@
 #include "perft.h"
 #include "position.h"
 #include "search.h"
-#include "shm.h"
 #include "types.h"
 #include "uci.h"
 #include "ucioption.h"
@@ -54,7 +53,7 @@ constexpr NumaAutoPolicy DefaultNumaPolicy = BundledL3Policy{32};
 
 Engine::Engine(std::optional<std::filesystem::path> path) :
     binaryDirectory(path ? CommandLine::get_binary_directory(*path) : std::filesystem::path{}),
-    numaContext(NumaConfig::from_system(DefaultNumaPolicy)),
+    numaConfig(NumaConfig::from_system(DefaultNumaPolicy)),
     threads() {
 
     pos.set(StartFEN);
@@ -267,18 +266,18 @@ const Search::RootMoves& Engine::last_root_moves() const {
 
 bool Engine::set_numa_config_from_option(const std::string& o) {
     if (o == "auto" || o == "system")
-        numaContext.set_numa_config(NumaConfig::from_system(DefaultNumaPolicy));
+        numaConfig = NumaConfig::from_system(DefaultNumaPolicy);
     else if (o == "hardware")
         // Don't respect affinity set in the system.
-        numaContext.set_numa_config(NumaConfig::from_system(DefaultNumaPolicy, false));
+        numaConfig = NumaConfig::from_system(DefaultNumaPolicy, false);
     else if (o == "none")
-        numaContext.set_numa_config(NumaConfig{});
+        numaConfig = NumaConfig{};
     else
     {
         auto parsed = NumaConfig::from_string(o);
         if (!parsed.has_value())
             return false;
-        numaContext.set_numa_config(std::move(*parsed));
+        numaConfig = std::move(*parsed);
     }
 
     // Force reallocation of threads in case affinities need to change.
@@ -288,7 +287,7 @@ bool Engine::set_numa_config_from_option(const std::string& o) {
 
 void Engine::resize_threads() {
     threads.wait_for_search_finished();
-    threads.set(numaContext.get_numa_config(), {options, threads, tt, sharedHists},
+    threads.set(numaConfig, {options, threads, tt, sharedHists},
                 updateContext);
 
     // Reallocate the hash with the new threadpool size
@@ -337,7 +336,7 @@ int Engine::get_hashfull(int maxAge) const { return tt.hashfull(maxAge); }
 
 std::vector<std::pair<usize, usize>> Engine::get_bound_thread_count_by_numa_node() const {
     auto                                 counts = threads.get_bound_thread_count_by_numa_node();
-    const NumaConfig&                    cfg    = numaContext.get_numa_config();
+    const NumaConfig&                    cfg    = numaConfig;
     std::vector<std::pair<usize, usize>> ratios;
     NumaIndex                            n = 0;
     for (; n < counts.size(); ++n)
@@ -349,7 +348,7 @@ std::vector<std::pair<usize, usize>> Engine::get_bound_thread_count_by_numa_node
 }
 
 std::string Engine::get_numa_config_as_string() const {
-    return numaContext.get_numa_config().to_string();
+    return numaConfig.to_string();
 }
 
 std::string Engine::numa_config_information_as_string() const {

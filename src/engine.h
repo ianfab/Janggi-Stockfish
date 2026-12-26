@@ -120,7 +120,7 @@ class Engine {
     // the network in use is the default of the rule set, not an explicit EvalFile
     bool netFollowsVariant = true;
 
-    NumaReplicationContext numaContext;
+    NumaConfig numaConfig;
 
     Position pos;
 

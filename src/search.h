@@ -54,7 +54,6 @@ class OptionsMap;
 
 namespace Search {
 
-// syzygy_extend_pv() may lead to PVs longer than MAX_PLY
 struct RootPVMoves: public std::vector<Move> {
     RootPVMoves() { reserve(MAX_PLY); }
 };

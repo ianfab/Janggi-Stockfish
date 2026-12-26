@@ -1981,9 +1981,7 @@ void update_quiet_histories(
 Move Skill::pick_best(const RootMoves& rootMoves, usize multiPV) {
     static PRNG rng(now());  // PRNG sequence should be non-deterministic
 
-    // With tablebases at the root, rootMoves are ordered by tbRank rather
-    // than by score, so compute the score range explicitly to keep 'delta'
-    // non-negative.
+    // Compute the score range explicitly to keep 'delta' non-negative.
     Value topScore = rootMoves[0].score;
     Value minScore = rootMoves[0].score;
     for (usize i = 1; i < multiPV; ++i)

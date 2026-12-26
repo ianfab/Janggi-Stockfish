@@ -192,20 +192,6 @@ std::ostream& operator<<(std::ostream&, SyncCout);
 void sync_cout_start();
 void sync_cout_end();
 
-// True if and only if the binary is compiled on a little-endian machine
-static inline const u16  Le             = 1;
-static inline const bool IsLittleEndian = *reinterpret_cast<const char*>(&Le) == 1;
-
-
-// std::swap is not constexpr until C++20
-template<typename T>
-constexpr void swap_constexpr(T& a, T& b) {
-    T tmp = a;
-    a     = b;
-    b     = tmp;
-}
-
-
 template<typename T, usize MaxSize>
 class ValueList {
 
@@ -215,12 +201,6 @@ class ValueList {
     void  push_back(const T& value) {
         assert(size_ < MaxSize);
         values_[size_++] = value;
-    }
-    // pushes back value if value < max
-    void push_back_if_lt(const T& value, const T& max) {
-        assert(size_ < MaxSize);
-        values_[size_] = value;
-        size_ += (value < max);
     }
     const T* begin() const { return values_; }
     const T* end() const { return values_ + size_; }
@@ -467,30 +447,6 @@ inline constexpr T2 interpolate(T1 x, T1 x0, T1 x1, T2 y0, T2 y1) {
     assert(x0 != x1);
     return T2(y0 + (y1 - y0) * (x - x0) / (x1 - x0));
 }
-
-u64 hash_bytes(const char*, usize);
-
-template<typename T>
-inline usize get_raw_data_hash(const T& value) {
-    // We must have no padding bytes because we're reinterpreting as char
-    static_assert(std::has_unique_object_representations_v<T>);
-
-    return static_cast<usize>(hash_bytes(reinterpret_cast<const char*>(&value), sizeof(value)));
-}
-
-template<typename T>
-inline void hash_combine(usize& seed, const T& v) {
-    usize x;
-    // For primitive types we avoid using the default hasher, which may be
-    // nondeterministic across program invocations
-    if constexpr (std::is_integral_v<T>)
-        x = v;
-    else
-        x = std::hash<T>{}(v);
-    seed ^= x + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-}
-
-inline u64 hash_string(const std::string& sv) { return hash_bytes(sv.data(), sv.size()); }
 
 struct CommandLine {
    public:

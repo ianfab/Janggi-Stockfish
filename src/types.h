@@ -347,16 +347,12 @@ constexpr Rank rank_of(Square s) { return Rank(s / FILE_NB); }
 constexpr Square flip_rank(Square s) { return make_square(file_of(s), Rank(RANK_10 - rank_of(s))); }
 
 // Swap A1 <-> I1 (horizontal mirror)
-constexpr Square flip_file(Square s) { return make_square(File(FILE_I - file_of(s)), rank_of(s)); }
-
 // Square seen from the point of view of color c (rank 1 is the home rank)
 constexpr Square relative_square(Color c, Square s) { return c == WHITE ? s : flip_rank(s); }
 
 constexpr Rank relative_rank(Color c, Rank r) { return c == WHITE ? r : Rank(RANK_10 - r); }
 
 constexpr Rank relative_rank(Color c, Square s) { return relative_rank(c, rank_of(s)); }
-
-constexpr Direction pawn_push(Color c) { return c == WHITE ? NORTH : SOUTH; }
 
 // Based on a congruential pseudo-random number generator
 constexpr Key make_key(u64 seed) { return seed * 6364136223846793005ULL + 1442695040888963407ULL; }

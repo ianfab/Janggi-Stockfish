@@ -1,96 +1,43 @@
-# Contributing to Stockfish
+# Contributing to Janggi-Stockfish
 
-Welcome to the Stockfish project! We are excited that you are interested in
-contributing. This document outlines the guidelines and steps to follow when
-making contributions to Stockfish.
+Contributions are welcome. This page describes how to report problems and how to submit changes.
 
-## Table of Contents
+## Reporting issues
 
-- [Building Stockfish](#building-stockfish)
-- [Making Contributions](#making-contributions)
-  - [Reporting Issues](#reporting-issues)
-  - [Submitting Pull Requests](#submitting-pull-requests)
-- [Code Style](#code-style)
-- [Community and Communication](#community-and-communication)
-- [License](#license)
+Please open an issue on the [issue tracker](https://github.com/ianfab/Janggi-Stockfish/issues) and include the
+version of the engine, the operating system, the rule set (`UCI_Variant`) and, if possible, the position and the
+commands that lead to the problem.
 
-## Building Stockfish
+Problems that also occur in chess with [Stockfish](https://github.com/official-stockfish/Stockfish) itself are best
+solved there. Please do not report problems of Janggi-Stockfish to the Stockfish project.
 
-In case you do not have a C++ compiler installed, you can follow the
-instructions from our wiki.
+## Building
 
-- [Ubuntu][ubuntu-compiling-link]
-- [Windows][windows-compiling-link]
-- [macOS][macos-compiling-link]
+See [Compiling](README.md#compiling) in the README.
 
-## Making Contributions
+## Submitting pull requests
 
-### Reporting Issues
+- Describe what the change does and why.
+- State the node count of `bench` in the commit message, in a line of its own like `Bench: 1326421`. Write "No functional
+  change" if it stays the same. The release workflow compares the last stated number with the program.
+- Run the tests that concern your change, see [Tests](README.md#tests) in the README. Changes to the rules or to the
+  move generation should agree with Fairy-Stockfish.
+- Changes to the search or the evaluation need games that show that the engine does not get weaker. Please give the
+  result, the number of games, the time control and the rule set.
+- Changes that should make the engine faster need a measurement.
 
-If you find a bug, please open an issue on the
-[issue tracker][issue-tracker-link]. Be sure to include relevant information
-like your operating system, build environment, and a detailed description of the
-problem.
+## Code style
 
-_Please note that Stockfish's development is not focused on adding new features.
-Thus any issue regarding missing features will potentially be closed without
-further discussion._
+The code follows the style of Stockfish, defined in [.clang-format](.clang-format). `make format` applies it and needs
+clang-format version 20.
 
-### Submitting Pull Requests
-
-- Functional changes need to be tested on fishtest. See
-  [Creating my First Test][creating-my-first-test] for more details.
-  The accompanying pull request should include a link to the test results and
-  the new bench.
-
-- Non-functional changes (e.g. refactoring, code style, documentation) do not
-  need to be tested on fishtest, unless they might impact performance.
-
-- Provide a clear and concise description of the changes in the pull request
-  description.
-
-_First time contributors should add their name to [AUTHORS](./AUTHORS)._
-
-_Stockfish's development is not focused on adding new features. Thus any pull
-request introducing new features will potentially be closed without further
-discussion._
-
-## Code Style
-
-Changes to Stockfish C++ code should respect our coding style defined by
-[.clang-format](.clang-format). You can format your changes by running
-`make format`. This requires clang-format version 20 to be installed on your system.
-
-## Navigate
-
-For experienced Git users who frequently use git blame, it is recommended to
-configure the blame.ignoreRevsFile setting.
-This setting is useful for excluding noisy formatting commits.
+To hide pure formatting commits in `git blame`:
 
 ```bash
 git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
-## Community and Communication
-
-- Join the [Stockfish discord][discord-link] to discuss ideas, issues, and
-  development.
-- Participate in the [Stockfish GitHub discussions][discussions-link] for
-  broader conversations.
-
 ## License
 
-By contributing to Stockfish, you agree that your contributions will be licensed
-under the GNU General Public License v3.0. See [Copying.txt][copying-link] for
-more details.
-
-Thank you for contributing to Stockfish and helping us make it even better!
-
-[copying-link]:           https://github.com/official-stockfish/Stockfish/blob/master/Copying.txt
-[discord-link]:           https://discord.gg/GWDRS3kU6R
-[discussions-link]:       https://github.com/official-stockfish/Stockfish/discussions/new
-[creating-my-first-test]: https://github.com/official-stockfish/fishtest/wiki/Creating-my-first-test#create-your-test
-[issue-tracker-link]:     https://github.com/official-stockfish/Stockfish/issues
-[ubuntu-compiling-link]:  https://github.com/official-stockfish/Stockfish/wiki/Developers#user-content-installing-a-compiler-1
-[windows-compiling-link]: https://github.com/official-stockfish/Stockfish/wiki/Developers#user-content-installing-a-compiler
-[macos-compiling-link]:   https://github.com/official-stockfish/Stockfish/wiki/Developers#user-content-installing-a-compiler-2
+By contributing you agree that your contributions are licensed under the GNU General Public License version 3, see
+[Copying.txt](Copying.txt).

@@ -1,23 +1,23 @@
 name: Report issue
-description: Create a report to help us fix issues with the engine
+description: Report a problem with the engine
 body:
 - type: markdown
   attributes:
     value: |
       > [!IMPORTANT]
-      > Please do not open bug reports regarding the engine's choice of moves, such as the engine failing to find a particular "best" move. If you have any questions or wish to discuss engine analysis, please use our community channels, such as Discord.
+      > Please do not report that the engine did not find a particular "best" move. Wrong rules, illegal moves, crashes, time losses and problems with a graphical user interface are welcome.
 
 - type: textarea
   attributes:
     label: Describe the issue
-    description: A clear and concise description of what you're experiencing.
+    description: What happens? For a question about the rules, please give the position (FEN) and the moves. The rules are described in docs/RULES.md.
   validations:
     required: true
 
 - type: textarea
   attributes:
     label: Expected behavior
-    description: A clear and concise description of what you expected to happen.
+    description: What did you expect to happen?
   validations:
     required: true
 
@@ -25,47 +25,50 @@ body:
   attributes:
     label: Steps to reproduce
     description: |
-      Steps to reproduce the behavior.
-      You can also use this section to paste the command line output.
+      You can also paste the commands sent to the engine and its output here.
     placeholder: |
       ```
-      position startpos moves g2g4 e7e5 f2f3
-      go mate 1
-      info string NNUE evaluation using nn-6877cd24400e.nnue enabled
-      info depth 1 seldepth 1 multipv 1 score mate 1 nodes 33 nps 11000 tbhits 0 time 3 pv d8h4
-      bestmove d8h4
+      setoption name UCI_Variant value janggi
+      position startpos moves a4b4
+      go depth 10
       ```
+  validations:
+    required: true
+
+- type: dropdown
+  attributes:
+    label: Rule set (UCI_Variant)
+    options:
+      - janggi (default)
+      - janggimodern
+      - Both or not relevant
+  validations:
+    required: true
+
+- type: dropdown
+  attributes:
+    label: Operating system
+    options:
+      - Windows
+      - Linux
+      - macOS
+      - Other or not relevant
+  validations:
+    required: true
+
+- type: input
+  attributes:
+    label: Version
+    description: |
+      The first line that the engine prints when it starts, or the name of the release.
+      The command `compiler` also shows which processor type the program uses.
+    placeholder: Janggi-Stockfish dev-20261226-b7afe6d3
   validations:
     required: true
 
 - type: textarea
   attributes:
     label: Anything else?
-    description: |
-      Anything that will give us more context about the issue you are encountering.
-      You can also use this section to propose ideas on how to solve the issue. 
+    description: For example the graphical user interface you use, or an idea how to solve the issue.
   validations:
     required: false
-
-- type: dropdown
-  attributes:
-    label: Operating system
-    options:
-      - All
-      - Windows
-      - Linux
-      - MacOS
-      - Android
-      - Other or N/A
-  validations:
-    required: true
-
-- type: input
-  attributes:
-    label: Stockfish version
-    description: |
-      This can be found by running the engine.
-      You can also use the commit ID.
-    placeholder: Stockfish 15 / e6e324e
-  validations:
-    required: true

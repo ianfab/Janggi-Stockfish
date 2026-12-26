@@ -32,6 +32,7 @@
 
 #include "memory.h"
 #include "misc.h"
+#include "nnue_embed.h"
 #include "position.h"
 
 #if defined(USE_AVX512) || defined(USE_AVX2)
@@ -41,47 +42,9 @@
 // ---------------------------------------------------------------------------------------
 // Embedded default network
 // ---------------------------------------------------------------------------------------
-#if !defined(NNUE_EMBEDDING_OFF) && (defined(__GNUC__) || defined(__clang__)) \
-  && !defined(_MSC_VER)
-
-    // .incbin is resolved by the assembler, which with LTO does not run in the source
-    // directory: the Makefile passes the absolute source directory in NNUE_EMBED_DIR.
-    #ifndef NNUE_EMBED_DIR
-        #define NNUE_EMBED_DIR .
-    #endif
-    #define NNUE_STR2(x) #x
-    #define NNUE_STR(x) NNUE_STR2(x)
-    #define NNUE_EMBED_PATH(name) NNUE_STR(NNUE_EMBED_DIR) "/" name
-
-    #if defined(__APPLE__)
-        #define NNUE_SYM(x) "_" #x
-        #define NNUE_SECTION ".const_data\n"
-    #elif defined(_WIN32)
-        #define NNUE_SYM(x) #x
-        #define NNUE_SECTION ".section .rdata,\"dr\"\n"
-    #else
-        #define NNUE_SYM(x) #x
-        #define NNUE_SECTION ".section .rodata\n"
-    #endif
-
-    #define NNUE_INCBIN(data, end, name) \
-        __asm__(NNUE_SECTION ".balign 64\n" \
-                ".global " NNUE_SYM(data) "\n" NNUE_SYM(data) ":\n" \
-                ".incbin \"" NNUE_EMBED_PATH(name) "\"\n" \
-                ".global " NNUE_SYM(end) "\n" NNUE_SYM(end) ":\n" \
-                ".byte 0\n" \
-                ".text\n"); \
-        extern "C" { \
-        extern const unsigned char data[]; \
-        extern const unsigned char end[]; \
-        }
-
+#if NNUE_HAVE_EMBEDDED && !defined(UNIVERSAL_BINARY)
 NNUE_INCBIN(gEmbeddedNNUEData, gEmbeddedNNUEEnd, NNUE_DEFAULT_NET)
 NNUE_INCBIN(gEmbeddedModernData, gEmbeddedModernEnd, NNUE_MODERN_NET)
-
-    #define NNUE_HAVE_EMBEDDED 1
-#else
-    #define NNUE_HAVE_EMBEDDED 0
 #endif
 
 namespace Stockfish::Eval::NNUE {

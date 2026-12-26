@@ -81,11 +81,11 @@ SRCS = attacks.cpp benchmark.cpp bitboard.cpp evaluate.cpp main.cpp \
 	search.cpp thread.cpp timeman.cpp tt.cpp uci.cpp ucioption.cpp tune.cpp \
 	engine.cpp score.cpp memory.cpp nnue.cpp gensfen.cpp
 
-OTHER_SRCS =
+OTHER_SRCS = universal/entry_x86.cpp universal/entry_arm64.cpp universal/entry_riscv64.cpp universal/nnue_embed.cpp
 
 HEADERS = gensfen.h attacks.h benchmark.h bitboard.h evaluate.h misc.h movegen.h movepick.h history.h \
 		position.h search.h thread.h thread_native.h timeman.h \
-		tt.h tune.h types.h uci.h ucioption.h perft.h engine.h score.h numa.h memory.h shm.h shm_unix.h nnue.h
+		tt.h tune.h types.h uci.h ucioption.h perft.h engine.h score.h numa.h memory.h shm.h shm_unix.h nnue.h nnue_embed.h
 
 OBJS = $(notdir $(SRCS:.cpp=.o))
 
@@ -1351,7 +1351,6 @@ UNIVERSAL_EXE        := $(EXE)
 ifeq ($(UNIVERSAL_BUILD),true)
   UNIVERSAL_SRC_DIR    := universal
   NNUE_EMBED_OBJ       := $(TEMP_DIR)/nnue_embed.o
-  NET_SENTINEL          = $(TEMP_DIR)/.net-done-$(EMBED_DIR_SUPPORTED)
 
   ifeq ($(arch),x86_64)
     UNIVERSAL_ARCHES := x86-64 x86-64-sse41-popcnt x86-64-avx2 x86-64-bmi2 \
@@ -1419,11 +1418,15 @@ NET_FILE_MODERN =
 endif
 endif
 ifneq ($(NET_FILE),)
+ifneq ($(UNIVERSAL_SLICE),true)
 nnue.o: $(NET_FILE)
+endif
 CXXFLAGS += '-DNNUE_DEFAULT_NET="$(NET_FILE)"'
 endif
 ifneq ($(NET_FILE_MODERN),)
+ifneq ($(UNIVERSAL_SLICE),true)
 nnue.o: $(NET_FILE_MODERN)
+endif
 CXXFLAGS += '-DNNUE_MODERN_NET="$(NET_FILE_MODERN)"'
 endif
 CXXFLAGS += -DNNUE_EMBED_DIR=$(CURDIR)
@@ -1531,12 +1534,6 @@ else
   arch-ldflags = -Wl,--defsym=main=$(call arch-mangled,$(1))
 endif
 
-EMBED_DIR_SUPPORTED := $(shell echo 'int main(){}' | $(CXX) -x c++ --embed-dir=. -o /dev/null -c - 2>/dev/null && echo 1 || echo 0)
-ifeq ($(EMBED_DIR_SUPPORTED),1)
-  EMBED_DIR = --embed-dir=.
-  ARCH_EMBED_DIR = --embed-dir=../..
-endif
-
 # macos-lipo sets MACOS_X86_SLICE=1 when building the x86-64 slice so that the
 # slice reads the network out of the Apple-silicon slice instead of embedding
 # its own copy (see universal/nnue_embed.cpp and universal/patch_x86_slice.sh).
@@ -1544,7 +1541,7 @@ ifeq ($(MACOS_X86_SLICE),1)
   SLICE_DEF := -DUNIVERSAL_BINARY_MACOS_X86_SLICE
 endif
 
-arch-cxxflags   = $(ARCH_EMBED_DIR) -DStockfish=$(call arch-namespace,$(1)) -DUNIVERSAL_BINARY $(SLICE_DEF) \
+arch-cxxflags   = -DStockfish=$(call arch-namespace,$(1)) -DUNIVERSAL_BINARY $(SLICE_DEF) \
                   $(SLICE_MAIN_SHIM) -Wno-c++26-extensions -Wno-c23-extensions
 
 UOBJ_TGT ?= universal-object-pgo
@@ -1563,13 +1560,11 @@ profile-build: $(UNIVERSAL_EXE)
 $(TEMP_DIR):
 	@mkdir -p $@
 
-# Download nnue files once in src/ (reused by every sub-arch via --embed-dir).
-$(NET_SENTINEL): | $(TEMP_DIR)
-	@cd "$(CURDIR)" && "$(SHELL)" ../scripts/net.sh $(EMBED_DIR_SUPPORTED)
-	@touch $@
-
-embed_cmd = $(CXX) -O2 -std=c++20 -Wno-c++26-extensions $(SLICE_DEF) $(mac_target_flags) $(EXTRACXXFLAGS) $(EMBED_DIR) -c $(UNIVERSAL_SRC_DIR)/nnue_embed.cpp -o $@
-$(NNUE_EMBED_OBJ): $(UNIVERSAL_SRC_DIR)/nnue_embed.cpp $(NET_SENTINEL) $$(call check_force,$$(call cmd_record,$$(embed_cmd))) | $(TEMP_DIR)
+# The networks are embedded only once and shared by every sub-arch
+embed_flags = -DNNUE_EMBED_DIR=$(CURDIR) $(if $(NET_FILE),,-DNNUE_EMBEDDING_OFF) \
+              '-DNNUE_DEFAULT_NET="$(NET_FILE)"' '-DNNUE_MODERN_NET="$(NET_FILE_MODERN)"'
+embed_cmd = $(CXX) -O2 -std=c++20 $(embed_flags) $(mac_target_flags) $(EXTRACXXFLAGS) -c $(UNIVERSAL_SRC_DIR)/nnue_embed.cpp -o $@
+$(NNUE_EMBED_OBJ): $(UNIVERSAL_SRC_DIR)/nnue_embed.cpp nnue_embed.h $(NET_FILE) $(NET_FILE_MODERN) $$(call check_force,$$(call cmd_record,$$(embed_cmd))) | $(TEMP_DIR)
 	@$(call build_and_record,$(embed_cmd))
 
 entry_cmd = $(CXX) -O2 -std=c++20 $(mac_target_flags) $(EXTRACXXFLAGS) -c $(UNIVERSAL_ENTRY_SRC) -o $@
@@ -1621,7 +1616,7 @@ else
 endif
 
 slice_build = $(slice_cmd) && $(slice_postprocess)
-$(TEMP_DIR)/%/stockfish.o: $(TEMP_DIR)/%/.setup $(NNUE_EMBED_OBJ) $(NET_SENTINEL) Makefile $$(call check_force,$$(call cmd_record,$$(slice_build),$$(slice_inputs)))
+$(TEMP_DIR)/%/stockfish.o: $(TEMP_DIR)/%/.setup $(NNUE_EMBED_OBJ) Makefile $$(call check_force,$$(call cmd_record,$$(slice_build),$$(slice_inputs)))
 ifeq (,$(make_inspection))
 	+@$(call build_and_record,$(slice_build),$(slice_inputs))
 else

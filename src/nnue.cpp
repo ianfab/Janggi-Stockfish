@@ -194,8 +194,6 @@ inline const i32* psqt_row(int idx) {
 
 u32 netGeneration = 0;  // identifies the loaded network, for the refresh caches
 
-constexpr int Block = 64;  // int16 values processed in registers at a time
-
 // out = in + sum(add rows) - sum(sub rows) over one half accumulator. Register tiled (as FSF's
 // feature transformer): a tile is loaded once, all rows are applied in registers, then stored.
 // 'out2' (optional) receives a second copy of the result. 'out' may alias 'in'. 16-bit wrap-around

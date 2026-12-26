@@ -1176,7 +1176,6 @@ universalclean:
 # cannot unlink; rmdir unlinks it without following it. No-op elsewhere.
 	@find "$(TEMP_DIR)" -type l -exec rmdir {} + 2>/dev/null || true
 	@rm -rf "$(TEMP_DIR)"
-	@rm -f universal/network_dump.inc
 
 # The networks ($(NET_FILE), $(NET_FILE_MODERN)) are committed to the repository and embedded into the
 # binary, so nothing is downloaded. The target is kept so that scripts calling

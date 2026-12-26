@@ -162,7 +162,7 @@ void UCIEngine::loop() {
                  "\nIt is released as free software licensed under the GNU GPLv3 License."
                  "\nIt is normally used with a graphical user interface (GUI) and implements"
                  "\nthe Universal Chess Interface (UCI) protocol to communicate with a GUI, an API, etc."
-                 "\nFor any further information, visit https://github.com/official-stockfish/Stockfish#readme"
+                 "\nFor any further information, visit https://github.com/ianfab/Janggi-Stockfish#readme"
                  "\nor read the corresponding README.md and Copying.txt files distributed along with this program.\n"
               << sync_endl;
         else if (!token.empty() && token[0] != '#')
@@ -517,13 +517,12 @@ struct WinRateParams {
 
 WinRateParams win_rate_params(const Position&) {
 
-    // Placeholder model until the evaluation is calibrated on game results:
+    // Placeholder model, not calibrated on game results:
     // a soldier is worth 100 internal "centipawns" and the logistic is fairly flat.
     return {double(PawnValue) * 0.80, 0.75 * PawnValue * 0.80};
 }
 
 // The win rate model is 1 / (1 + exp((a - eval) / b)), where a = p_a(material) and b = p_b(material).
-// It fits the LTC fishtest statistics rather accurately.
 int win_rate_model(Value v, const Position& pos) {
 
     auto [a, b] = win_rate_params(pos);

@@ -702,10 +702,9 @@ void Search::Worker::clear() {
     mainHistory.fill(-5);
     captureHistory.fill(-742);
 
-    // Each thread clears its part of the dynamically-sized shared histories.
+    // Each thread clears its part of the dynamically-sized correction history.
     // The constant-size continuation history is initialized by thread 0 of each NUMA node.
     sharedHistory.correctionHistory.clear_range(-5, numaThreadIdx, numaTotal);
-    sharedHistory.pawnHistory.clear_range(-1338, numaThreadIdx, numaTotal);
 
     if (numaThreadIdx == 0)
         for (bool inCheck : {false, true})
@@ -1077,7 +1076,7 @@ moves_loop:  // When in check, search starts here
 
 
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
-                  &sharedHistory, ss->ply);
+                  ss->ply);
 
     value = bestValue;
 
@@ -1728,7 +1727,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // to search the moves. We presently use two stages of move generator in
     // quiescence search: captures, or evasions only when in check.
     MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &lowPlyHistory, &captureHistory,
-                  contHist, &sharedHistory, ss->ply);
+                  contHist, ss->ply);
 
     // Step 5. Loop through all legal moves until no moves remain
     // or a beta cutoff occurs.

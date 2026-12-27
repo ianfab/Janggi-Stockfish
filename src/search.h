@@ -232,7 +232,8 @@ struct Skill {
 
     bool enabled() const { return level < 20; }
     bool time_to_pick(Depth depth) const { return depth == 1 + level; }
-    Move pick_best(const RootMoves&, usize multiPV);
+    usize candidates() const;
+    Move  pick_best(const RootMoves&, usize multiPV);
 
     int  level;
     Move best = Move::none();

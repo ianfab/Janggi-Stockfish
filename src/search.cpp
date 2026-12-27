@@ -333,7 +333,7 @@ bool Search::Worker::iterative_deepening() {
     // When playing with strength handicap enable MultiPV search that we will
     // use behind-the-scenes to retrieve a set of possible moves.
     if (skill.enabled())
-        multiPV = std::max(multiPV, usize(4));
+        multiPV = std::max(multiPV, skill.candidates());
 
     multiPV = std::min(multiPV, rootMoves.size());
 
@@ -1973,11 +1973,23 @@ void update_quiet_histories(
 }
 }
 
+namespace {
+PRNG& skill_rng() {
+    static PRNG rng(now());  // PRNG sequence should be non-deterministic
+    return rng;
+}
+}
+
+// Number of moves to choose from when playing with strength handicap. Searching several moves costs a
+// lot of strength by itself, so the number falls from 4 at level 0 to about 2 at level 19. It is
+// drawn at random between two neighbouring numbers to avoid jumps between the levels.
+usize Skill::candidates() const { return 4 - (level + skill_rng().rand<unsigned>() % 10) / 10; }
+
 // When playing with strength handicap, choose the best move among a set of
 // RootMoves using a statistical rule dependent on 'level'.
 // Idea by Heinz van Saanen.
 Move Skill::pick_best(const RootMoves& rootMoves, usize multiPV) {
-    static PRNG rng(now());  // PRNG sequence should be non-deterministic
+    PRNG& rng = skill_rng();
 
     // Compute the score range explicitly to keep 'delta' non-negative.
     Value topScore = rootMoves[0].score;
@@ -1989,7 +2001,9 @@ Move Skill::pick_best(const RootMoves& rootMoves, usize multiPV) {
     }
     int    delta    = std::min(topScore - minScore, int(PawnValue));
     int    maxScore = -VALUE_INFINITE;
-    double weakness = 120 - 2 * level;
+    // From 120 at level 0 down to 64, where the second of two moves is never preferred to a better one.
+    // Tuned for about the same distance in Elo between all levels.
+    double weakness = 64 + 56 * std::pow(1 - level / 20.0, 0.6);
 
     // Choose best move. For each move score we add two terms dependent on
     // weakness. One is deterministic and bigger for weaker levels, and one

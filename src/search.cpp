@@ -1975,7 +1975,8 @@ void update_quiet_histories(
 
 namespace {
 PRNG& skill_rng() {
-    static PRNG rng(now());  // PRNG sequence should be non-deterministic
+    // One per thread, as all threads call candidates(). The sequence should be non-deterministic.
+    static thread_local PRNG rng(now());
     return rng;
 }
 }

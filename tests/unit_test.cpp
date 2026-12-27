@@ -196,7 +196,7 @@ static bool see(const std::string& fen, const std::string& mv, int thr) {
 int main() {
     Attacks::init();
     Position::init();
-    // NNUE_TEST_NET=<file>: test another net (e.g. a 1024-wide one with a binary built with nnue_l1=1024)
+    // NNUE_TEST_NET=<file>: test another net
     const char* testNet = std::getenv("NNUE_TEST_NET");
     if (auto msg = Eval::NNUE::load(testNet ? testNet : Eval::NNUE::EvalFileDefaultName, ""))
         std::cerr << *msg << std::endl;

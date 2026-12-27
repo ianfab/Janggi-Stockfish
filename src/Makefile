@@ -1359,30 +1359,12 @@ misc.o: compile_date := $(COMPILER_DATE)
 
 # The default networks (NET_FILE for janggi, NET_FILE_MODERN for janggimodern) are embedded into nnue.o
 # with .incbin (no download needed)
-# nnue_l1=1024 builds the 1024-wide feature transformer variant (default 512); such a binary embeds
-# no net unless one is given with net=<file in src/>, otherwise load it with EvalFile.
 NET_FILE = janggi-fsfhka9x10-k03a-20261223-ca9e72a9.nnue
 NET_FILE_MODERN = janggi-fsfhka9x10-j08a16-20261226-46dca1b2.nnue
-ifneq ($(nnue_l1),)
-CXXFLAGS += -DNNUE_L1=$(nnue_l1)
-ifeq ($(net),)
-CXXFLAGS += -DNNUE_EMBEDDING_OFF
-NET_FILE =
-NET_FILE_MODERN =
-endif
-endif
-ifneq ($(NET_FILE),)
 ifneq ($(UNIVERSAL_SLICE),true)
-nnue.o: $(NET_FILE)
+nnue.o: $(NET_FILE) $(NET_FILE_MODERN)
 endif
-CXXFLAGS += '-DNNUE_DEFAULT_NET="$(NET_FILE)"'
-endif
-ifneq ($(NET_FILE_MODERN),)
-ifneq ($(UNIVERSAL_SLICE),true)
-nnue.o: $(NET_FILE_MODERN)
-endif
-CXXFLAGS += '-DNNUE_MODERN_NET="$(NET_FILE_MODERN)"'
-endif
+CXXFLAGS += '-DNNUE_DEFAULT_NET="$(NET_FILE)"' '-DNNUE_MODERN_NET="$(NET_FILE_MODERN)"'
 CXXFLAGS += -DNNUE_EMBED_DIR=$(CURDIR)
 
 ifeq ($(ANALYZE_ONLY),yes)
@@ -1508,7 +1490,7 @@ $(TEMP_DIR):
 	@mkdir -p $@
 
 # The networks are embedded only once and shared by every sub-arch
-embed_flags = -DNNUE_EMBED_DIR=$(CURDIR) $(if $(NET_FILE),,-DNNUE_EMBEDDING_OFF) \
+embed_flags = -DNNUE_EMBED_DIR=$(CURDIR) \
               '-DNNUE_DEFAULT_NET="$(NET_FILE)"' '-DNNUE_MODERN_NET="$(NET_FILE_MODERN)"'
 embed_cmd = $(CXX) -O2 -std=c++20 $(embed_flags) $(mac_target_flags) $(EXTRACXXFLAGS) -c $(UNIVERSAL_SRC_DIR)/nnue_embed.cpp -o $@
 $(NNUE_EMBED_OBJ): $(UNIVERSAL_SRC_DIR)/nnue_embed.cpp nnue_embed.h $(NET_FILE) $(NET_FILE_MODERN) $$(call check_force,$$(call cmd_record,$$(embed_cmd))) | $(TEMP_DIR)

@@ -49,14 +49,8 @@ constexpr const char* EvalFileModernName  = NNUE_MODERN_NET;   // janggimodern
 // Default value of the EvalFile option: use the default network of the current rule set
 constexpr const char* EvalFileAuto = "<default>";
 
-// Feature transformer outputs per perspective. Compile-time: 512 (default, the embedded net)
-// or 1024 (build with `make ... nnue_l1=1024`, which defines NNUE_L1). A net file only loads in
-// a binary built for its width (the width is encoded in the FT hash).
-#ifndef NNUE_L1
-    #define NNUE_L1 512
-#endif
-constexpr int FtHalfDims   = NNUE_L1;
-constexpr int FtInputDims  = 10530;  // 9 king buckets * (13 piece planes * 90 squares)
+constexpr int FtHalfDims  = 512;    // feature transformer outputs per perspective
+constexpr int FtInputDims = 10530;  // 9 king buckets * (13 piece planes * 90 squares)
 // Capacity of the accumulators; a net uses 8 or 16 of them
 constexpr int MaxBuckets = 16;
 

@@ -52,26 +52,13 @@ namespace Stockfish::Eval::NNUE {
 namespace {
 
 constexpr u32 FileVersion = 0x7AF32F20;
-// The hashes depend on the FT width (as in Stockfish's get_hash_value chain):
-// FT hash = feature set hash ^ (2 * L1); stack hash = chain over InputSlice(2 * L1) -> fc0(16) ->
-// ClippedReLU -> fc1(32) -> ClippedReLU -> fc2(1); file hash = FT hash ^ stack hash.
-// For L1 = 512: FT 5F2348B8, stack 633376CA, file 3C103E72.
-constexpr u32 FtHashFor(int l1) { return 0x5F234CB8u ^ u32(2 * l1); }
-constexpr u32 StackHashFor(int l1) {
-    auto aff   = [](u32 prev, u32 out) { return (0xCC03DAE4u + out) ^ (prev >> 1) ^ (prev << 31); };
-    auto crelu = [](u32 prev) { return 0x538D24C7u + prev; };
-    u32  h     = 0xEC42E90Du ^ u32(2 * l1);
-    h          = crelu(aff(h, 16));
-    h          = crelu(aff(h, 32));
-    return aff(h, 1);
-}
-constexpr u32 FtHash    = FtHashFor(FtHalfDims);
-constexpr u32 StackHash = StackHashFor(FtHalfDims);
+// Hashes of the feature transformer and of a layer stack in Fairy-Stockfish, for 512 outputs per perspective
+constexpr u32 FtHash    = 0x5F2348B8;
+constexpr u32 StackHash = 0x633376CA;
 // The stack count is not otherwise encoded: 16-stack nets carry a different file hash
 constexpr u32 FileHash8  = FtHash ^ StackHash;
 constexpr u32 FileHash16 = FileHash8 ^ 0x4B303316u;
-static_assert(FtHashFor(512) == 0x5F2348B8 && StackHashFor(512) == 0x633376CA
-              && (FtHashFor(512) ^ StackHashFor(512)) == 0x3C103E72);
+static_assert(FileHash8 == 0x3C103E72);
 static_assert(FtHalfDims % 64 == 0, "FT width must be a multiple of 64 (SIMD blocks)");
 
 constexpr int KingBuckets = 9;
@@ -797,10 +784,6 @@ bool parse(const u8* data, usize size, Network& n, std::string& err) {
     if (!r.u32v(ftHash) || ftHash != FtHash || (hash != FileHash8 && hash != FileHash16))
     {
         err = "feature set mismatch (not the Janggi HalfKAv2 net";
-        for (int l1 : {512, 1024})
-            if (ftHash == FtHashFor(l1) && l1 != FtHalfDims)
-                err += ", but it has FT width " + std::to_string(l1) + "; this binary is built for "
-                     + std::to_string(FtHalfDims) + " (make nnue_l1=" + std::to_string(l1) + ")";
         if (ftHash == FtHash)
             err += ", unknown architecture hash";
         err += ")";

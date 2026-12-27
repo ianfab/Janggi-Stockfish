@@ -13,7 +13,7 @@ import numpy as np
 
 VERSION = 0x7AF32F20
 NFILES, NRANKS, NSQ = 9, 10, 90
-HALF = int(os.environ.get('NNUE_L1', 512))   # TransformedFeatureDimensions (512 default; NNUE_L1=1024 for the wide net)
+HALF = 512                 # TransformedFeatureDimensions
 # load_net sets 8 or 16 from the hash of the file
 PSQT_BUCKETS = LAYER_STACKS = int(os.environ.get('NNUE_NB', 8))
 KING_SQUARES = 9           # palace squares

@@ -38,6 +38,8 @@ The exact rules are described in [docs/RULES.md](docs/RULES.md). Notation:
   upper case is White, lower case is Black (Han).
 * A pass is written as the general moving to its own square, e.g. `e2e2`.
 
+The option `Skill Level` makes the engine weaker, from 20 (full strength, default) down to 0.
+
 Besides the UCI commands there are `d` (show the position), `eval`, `bench` and `go perft N`.
 
 ## Evaluation

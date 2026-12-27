@@ -1,20 +1,16 @@
-Second public pre-release of Janggi-Stockfish, a free UCI engine for **Janggi** (Korean chess) derived from Stockfish.
+Third public pre-release of Janggi-Stockfish, a free UCI engine for **Janggi** (Korean chess) derived from Stockfish.
 It is a command line program: to play or analyse with it, add it to a graphical user interface that supports UCI and
 Janggi.
 
-## Changes since v0.1.0-rc1
+## Changes since v0.1.0-rc2
 
-With the included networks the engine plays the same moves as before. An update is mainly useful for loading other
-networks.
+At full strength the engine plays the same moves as before. The displayed scores and the weaker levels have changed.
 
-* Networks of Fairy-Stockfish and other networks with 8 layer stacks, loaded with the option `EvalFile`, are now evaluated
-  correctly
-* The included network for `janggimodern` has 16 layer stacks like the one for `janggi`. Its evaluation is unchanged, but
-  about 2% slower
-* The option `Use NNUE` is gone. Without a network the engine stops with an error message
-* About 24 MB less memory
-* The engine reports its version
-* Documentation on [training networks](https://github.com/ianfab/Janggi-Stockfish/blob/main/docs/NNUE.md#training)
+* Scores have a meaning now: +1.00 stands for a 75% chance to win. The numbers are 1.6 times as large as before
+* `UCI_ShowWDL` shows chances measured in games of the engine against itself. There is no share of draws any more
+* The levels of `Skill Level` (0 to 20) are spaced more evenly. Before, level 19 was far weaker than full strength. The
+  upper levels are now much stronger than in v0.1.0-rc2
+* The options `UCI_Elo` and `UCI_LimitStrength` are gone, as their numbers came from chess. Use `Skill Level` instead
 
 ## Downloads
 

@@ -31,15 +31,11 @@ Score::Score(Value v) {
 
     if (!is_decisive(v))
         score = InternalUnits{UCIEngine::to_cp(v)};
-    else if (std::abs(v) <= VALUE_ADJUDICATED)
-    {
-        auto distance = VALUE_ADJUDICATED - std::abs(v);
-        score         = (v > 0) ? Adjudicated{distance, true} : Adjudicated{-distance, false};
-    }
     else
     {
-        auto distance = VALUE_MATE - std::abs(v);
-        score         = (v > 0) ? Mate{distance} : Mate{-distance};
+        // As in Fairy-Stockfish, a game decided by an adjudication rule is reported like a checkmate
+        auto distance = (is_mate_or_mated(v) ? VALUE_MATE : VALUE_ADJUDICATED) - std::abs(v);
+        score         = Mate{v > 0 ? distance : -distance};
     }
 }
 

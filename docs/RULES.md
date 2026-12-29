@@ -55,7 +55,7 @@ for repetitions.
   loses.
 
 The search uses these results, but the engine never claims one. Inside the search tree the first repetition of a
-position counts already. A result other than checkmate is reported as a score of about `cp 20000`, not as `mate`.
+position counts already. All results are reported as `mate`, like in Fairy-Stockfish, not only checkmate.
 
 ## Differences to Fairy-Stockfish
 

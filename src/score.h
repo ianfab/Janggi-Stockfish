@@ -28,14 +28,9 @@ namespace Stockfish {
 
 class Score {
    public:
+    // Distance to the end of the game, by checkmate or by an adjudication rule (bikjang, repetition, ...)
     struct Mate {
         int plies;
-    };
-
-    // The result of an adjudication rule (bikjang, repetition, ...), see types.h
-    struct Adjudicated {
-        int  plies;
-        bool win;
     };
 
     struct InternalUnits {
@@ -61,7 +56,7 @@ class Score {
     }
 
    private:
-    std::variant<Mate, Adjudicated, InternalUnits> score;
+    std::variant<Mate, InternalUnits> score;
 };
 
 }

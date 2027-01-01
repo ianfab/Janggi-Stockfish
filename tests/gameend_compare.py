@@ -48,6 +48,8 @@ def main():
         p.stdin.flush()
         while True:
             l = p.stdout.readline()
+            if not l:
+                sys.exit(f"ERROR: the engine exited after {' '.join(moves)}")
             if l.startswith("gameend"):
                 _, over, v = l.split()
                 return over == "1", int(v)

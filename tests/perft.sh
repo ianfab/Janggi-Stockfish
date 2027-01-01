@@ -3,8 +3,12 @@
 # (UCI_Variant janggi); see tests/perft_compare.py for a live comparison.
 # Usage (from the repository root or src/):  tests/perft.sh [path/to/engine]
 
-EXE=${1:-./stockfish}
-[ -x "$EXE" ] || EXE=./src/stockfish
+EXE=$1
+if [ -z "$EXE" ]; then
+  EXE=./stockfish
+  [ -x "$EXE" ] || EXE=./src/stockfish
+fi
+[ -x "$EXE" ] || { echo "no executable: $EXE"; exit 1; }
 
 FAILED=0
 

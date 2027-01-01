@@ -193,12 +193,24 @@ static bool see(const std::string& fen, const std::string& mv, int thr) {
     return pos.see_ge(m, thr);
 }
 
-int main() {
+int main(int argc, char** argv) {
     Attacks::init();
     Position::init();
     // NNUE_TEST_NET=<file>: test another net
     const char* testNet = std::getenv("NNUE_TEST_NET");
-    if (auto msg = Eval::NNUE::load(testNet ? testNet : Eval::NNUE::EvalFileDefaultName, ""))
+    const bool  modern  = argc > 1 && std::string(argv[1]) == "janggimodern";
+    if (modern)
+    {
+        // as Engine::set_rules
+        GameRules.bikjang               = false;
+        GameRules.nMoveRule             = 100;
+        GameRules.nFoldRule             = 4;
+        GameRules.moveRepetitionIllegal = true;
+    }
+    if (auto msg = Eval::NNUE::load(testNet  ? testNet
+                                    : modern ? Eval::NNUE::EvalFileModernName
+                                             : Eval::NNUE::EvalFileDefaultName,
+                                    ""))
         std::cerr << *msg << std::endl;
 
     std::string line;
@@ -211,6 +223,7 @@ int main() {
             test_see_position(line);
             ++n;
         }
+    CHECK(n > 0 && nnueChecks > 0, "no position was checked");
     std::cout << n << " positions checked, " << nnueChecks << " NNUE incremental evaluations compared"
               << std::endl;
     std::cout << "SEE differs from the exact exchange in " << seeBad << " of " << seeTotal

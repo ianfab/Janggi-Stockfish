@@ -100,7 +100,7 @@ def main():
                     bad += not ok
             fen = e.fen_after(fen, random.choice(mv))
     print(f'checked {n} positions x {R.LAYER_STACKS} buckets, {bad} mismatches')
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if bad or not n else 0)
 
 
 main()

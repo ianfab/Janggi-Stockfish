@@ -48,6 +48,8 @@ def apply_moves_fen(fsf, fen, moves):
 def compare(ours, fsf, fen, depth, path=(), verbose=True, log=print):
     a, ta = divide(ours, fen, depth, False)
     b, tb = divide(fsf, fen, depth, True)
+    if ta is None or tb is None:
+        sys.exit(f"ERROR: no perft output of {'the engine' if ta is None else 'Fairy-Stockfish'} for {fen}")
     if a == b and ta == tb:
         return True
     log(f"MISMATCH at depth {depth} after {' '.join(path) or '(root)'}: fen {fen}")

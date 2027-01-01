@@ -106,10 +106,10 @@ void TimeManagement::init(Search::LimitsType& limits,
 
     // If less than one second, gradually reduce mtg.
     // In cyclic time controls we keep the actual movestogo as horizon.
-    // Without a sufficient increment the full horizon is kept, as the remaining time has to last for
-    // the rest of the game, and Janggi games can be very long.
-    if (scaledTime < 1000 && limits.movestogo == 0 && limits.inc[us] >= moveOverhead
-        && limits.inc[us] > 0)
+    // Without a sufficient increment the full horizon is used again below 300 ms: the engine then moves
+    // at once, as the rest has to last until the end of the game, and Janggi games can be very long.
+    if (scaledTime < 1000 && limits.movestogo == 0
+        && (scaledTime >= 300 || limits.inc[us] >= moveOverhead))
         mtg = int(scaledTime * 0.05);
 
     // Make sure timeLeft is > 0 since we may use it as a divisor

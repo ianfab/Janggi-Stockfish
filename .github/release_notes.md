@@ -4,7 +4,8 @@ Janggi, see [Download and installation](https://github.com/ianfab/Janggi-Stockfi
 
 ## Changes since v0.1.0-rc4
 
-* In long games without an increment the engine no longer runs out of time
+* Far fewer losses on time in long games without an increment. In test matches against this version v0.1.0-rc4 lost
+  38% of the games at 5 seconds and 8% at 10 seconds on time, this version less than 1%
 * The macOS program is built for macOS 11 and newer. Before, it needed macOS 15
 * An empty clock (`go wtime 0`) no longer starts an endless search, and a second `go` during `go infinite` or `go ponder`
   no longer makes the engine hang

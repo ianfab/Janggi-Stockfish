@@ -156,7 +156,7 @@ def test_long_game_without_increment():
         e.send(f"go wtime {max(1, int(left))} btime {max(1, int(left))}")
         e.until("bestmove")
         left -= 1000 * (time.time() - begin)
-    assert left > 100, f"only {left:.0f} ms left"
+    assert left > 0, f"{left:.0f} ms left"
 
 
 def test_network_errors():

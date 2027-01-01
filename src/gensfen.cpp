@@ -199,6 +199,8 @@ struct Params {
     int         hashMB  = 0;  // 0: the Hash option of the calling engine
 };
 
+constexpr u64 MaxIdleGames = 1000;
+
 constexpr u64 HashSize = u64(1) << 25;  // duplicate filter (positions already written)
 
 int sgn(int v) { return v > 0 ? 1 : v < 0 ? -1 : 0; }
@@ -225,7 +227,11 @@ class Generator {
                       << sizeof(PackedSfenValue) << " bytes" << std::endl;
             return;
         }
-        out = std::fopen(name.c_str(), "ab");
+#ifdef _WIN32
+        out = _wfopen(path.c_str(), L"ab");
+#else
+        out = std::fopen(path.c_str(), "ab");
+#endif
         if (!out)
             std::cout << "ERROR: cannot open " << name << " for writing" << std::endl;
     }
@@ -274,6 +280,7 @@ class Generator {
     FILE*                                   out = nullptr;
     std::string                             outName;
     std::atomic<u64>                        written{0}, draws{0}, games{0};
+    std::atomic<u64>                        idleGames{0};  // games since the last written position
     std::atomic<bool>                       quit{false}, writeError{false};
     std::chrono::steady_clock::time_point   startTime;
     u64                                     lastReportCount = 0;
@@ -325,6 +332,7 @@ bool Generator::commit(std::vector<PackedSfenValue>& recs, int result, Color res
             break;
         }
         ++written;
+        idleGames = 0;
         draws += r.gameResult == 0;
     }
     if (written >= params.count)
@@ -350,6 +358,16 @@ void Generator::worker(usize id, u64 seed) {
 
     while (!quit)
     {
+        // For example if the openings and options always lead to the same games
+        if (++idleGames > MaxIdleGames)
+        {
+            std::lock_guard<std::mutex> lk(outMutex);
+            if (!quit)
+                std::cout << "ERROR: no new position in " << MaxIdleGames << " games" << std::endl;
+            quit = true;
+            break;
+        }
+
         std::string fen = startFen;
         if (!bookFens.empty())
             fen = bookFens[bookIdx++ % bookFens.size()];
@@ -718,14 +736,15 @@ void generate_training_data(std::istringstream&          is,
                     continue;
                 if (auto c = line.find(" ;"); c != std::string::npos)
                     line.erase(c);
-                if (pos->set(line))
+                Value result;
+                if (pos->set(line) || pos->is_game_end(result) || MoveList<ALL>(*pos).size() == 0)
                     ++invalid;
                 else
                     bookFens.push_back(line);
             }
         }
         if (invalid)
-            std::cout << "WARNING: skipped " << invalid << " invalid book positions" << std::endl;
+            std::cout << "WARNING: skipped " << invalid << " invalid or decided book positions" << std::endl;
         if (bookFens.empty())
         {
             std::cout << "ERROR: no valid position in the opening book. Exiting..." << std::endl;

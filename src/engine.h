@@ -87,7 +87,7 @@ class Engine {
     void set_tt_size(usize mb);
     void set_ponderhit(bool);
     void search_clear();
-    void set_rules(bool modern);
+    bool set_rules(bool modern);
     // (Re)loads the network according to the EvalFile and UCI_Variant options
     std::optional<std::string> load_network();
     // Restores the network after other code has loaded networks

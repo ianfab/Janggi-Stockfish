@@ -20,13 +20,24 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          fetch-depth: 100
       - name: Build
-        working-directory: src
-        run: make -j4 build ARCH=x86-64-avx2
+        run: make -j4 -C src build ARCH=x86-64-avx2
       - name: Bench
-        working-directory: src
-        run: ./stockfish bench
+        run: |
+          stated=$(git log -100 --format=%B | sed -n 's/^Bench: *\([0-9]\+\)$/\1/p' | head -1)
+          janggi=$(scripts/bench_nodes.sh src/stockfish janggi)
+          echo "bench $janggi, stated in the commit messages: $stated"
+          test -n "$janggi" && test "$janggi" = "$stated"
       - name: Perft
         run: tests/perft.sh src/stockfish
       - name: Unit tests
         run: tests/unit_test.sh
+      # The code for processors without AVX2 has to give the same results
+      - name: Build and bench without AVX2
+        run: |
+          for variant in janggi janggimodern; do scripts/bench_nodes.sh src/stockfish $variant; done > avx2.txt
+          make -C src clean
+          make -j4 -C src build ARCH=x86-64
+          for variant in janggi janggimodern; do scripts/bench_nodes.sh src/stockfish $variant; done > sse2.txt
+          cat sse2.txt && cmp avx2.txt sse2.txt

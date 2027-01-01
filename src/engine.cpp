@@ -110,13 +110,19 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
                             [this](const Option& o) -> std::optional<std::string> {
                                 wait_for_search_finished();
                                 const bool modern = o == "janggimodern";
+                                std::optional<std::string> note;
                                 if (GameRules.bikjang == modern)  // another rule set than before
                                 {
-                                    set_rules(modern);
+                                    if (!set_rules(modern))
+                                        note = "The position is not valid in " + std::string(o)
+                                             + ", using the start position";
                                     search_clear();  // the results depend on the rules
                                 }
                                 // switch to the default network of the new rule set
-                                return netFollowsVariant ? load_network() : std::nullopt;
+                                if (netFollowsVariant)
+                                    if (const auto msg = load_network())
+                                        note = note ? *note + "\n" + *msg : *msg;
+                                return note;
                             }));
 
     // The default networks (one per rule set) are embedded into the binary
@@ -185,8 +191,10 @@ void Engine::verify_network() const {
     std::exit(EXIT_FAILURE);
 }
 
-// Selects the rule set; the current position is set up again since some state depends on it
-void Engine::set_rules(bool modern) {
+// Selects the rule set; the current position is set up again since some state depends on it.
+// Some positions are only valid in one of the rule sets: then it is replaced by the start position
+// and the result is false.
+bool Engine::set_rules(bool modern) {
     GameRules = Rules{};
     if (modern)
     {
@@ -195,9 +203,10 @@ void Engine::set_rules(bool modern) {
         GameRules.nFoldRule             = 4;
         GameRules.moveRepetitionIllegal = true;
     }
-    // Some positions are only valid in one of the rule sets
-    if (pos.set(pos.fen()))
-        pos.set(StartFEN);
+    if (!pos.set(pos.fen()))
+        return true;
+    pos.set(StartFEN);
+    return false;
 }
 
 u64 Engine::perft(Depth depth) { return Benchmark::perft<true>(pos, depth); }

@@ -102,7 +102,7 @@ def main():
     p.stdin.write("quit\n")
     p.stdin.flush()
     print(f"checked {checked} positions, {ends} game ends {kinds}, mismatches {bad}")
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if bad or not checked else 0)
 
 
 if __name__ == "__main__":

@@ -229,6 +229,9 @@ void Search::Worker::start_searching() {
         if (!rootPos.checkers())
             rootPos.is_game_end(rootResult, 0);
         main_manager()->updates.onUpdateNoMoves({0, Score(rootResult)});
+        // As below, no best move before "stop" or "ponderhit"
+        while (!threads.stop && (main_manager()->ponder || limits.infinite))
+        {}
         main_manager()->updates.onBestmove(UCIEngine::move(Move::none()), "");
         return;
     }

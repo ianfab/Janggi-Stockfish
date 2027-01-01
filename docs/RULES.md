@@ -8,7 +8,7 @@ rules. They share the board, the pieces, passing and the perpetual check rule, a
 | Bikjang | yes | no: the generals may face each other, and a pass is legal only when not in check |
 | Move rule (decided by counting) | 50 moves (100 plies) | 100 moves (200 plies) |
 | Repetition | threefold | fourfold |
-| Repeating a move is illegal | no | yes: a side loses if it keeps moving the same piece back and forth without giving check while the other side does the same or passes |
+| Repeating a move is illegal | no | yes: a side loses with the fifth move in a row that takes the same piece back and forth between two squares, see below |
 
 ## Board and notation
 
@@ -54,11 +54,23 @@ for repetitions.
   move is checkmated.
 * **Repetition** is decided by counting. If only one side gave check throughout the repetition (perpetual check), it
   loses.
+* **Moving back and forth** (only `janggimodern`): a side loses with the fifth move in a row that takes the same piece
+  back and forth between two squares. It does not matter what the other side plays, and giving check is no excuse. Moves
+  of the general and of advisors do not count, nor do moves out of check. The engine accepts such a move, and the game
+  is then over.
+
+If several rules apply at once, bikjang and passes come first, then the move rule, then the repetitions.
 
 The search uses these results, but the engine never claims one. Inside the search tree the first repetition of a
 position counts already. All results are reported as `mate`, like in Fairy-Stockfish, not only checkmate.
 
+The engine prefers a win by checkmate to a win by counting, and a loss by counting to a loss by checkmate. This is
+intended, as some tournaments give more points for them (for example 7 for a win and 4 for a win by counting, 2 for a
+loss by counting and 0 for a loss). In a lost position it may therefore pass and lose by counting, although it could
+have delayed the checkmate for longer. The number after `mate` is the distance to the result that the engine aims at.
+
 ## Differences to Fairy-Stockfish
 
-A general or an advisor in the palace of the opponent is only possible in artificial positions. In Fairy-Stockfish it
-restricts the moves of the enemy general there, here it does not.
+An advisor outside its own palace is only possible in artificial positions. In the palace of the opponent it
+restricts the moves of the enemy general in Fairy-Stockfish, here it does not. Outside both palaces it can step into a
+palace in Fairy-Stockfish, here it cannot move.

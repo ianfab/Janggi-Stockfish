@@ -179,6 +179,7 @@ void UCIEngine::loop() {
 Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
     Search::LimitsType limits;
     std::string        token;
+    bool               hasClock[COLOR_NB] = {};
 
     limits.startTime = now();  // The search starts as early as possible
 
@@ -192,9 +193,9 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
         }
 
         else if (token == "wtime")
-            is >> limits.time[WHITE];
+            is >> limits.time[WHITE], hasClock[WHITE] = true;
         else if (token == "btime")
-            is >> limits.time[BLACK];
+            is >> limits.time[BLACK], hasClock[BLACK] = true;
         else if (token == "winc")
             is >> limits.inc[WHITE];
         else if (token == "binc")
@@ -220,10 +221,21 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
             terminate_on_critical_error("Invalid argument for '" + token + "'");
     }
 
-    // Sanitize negative time values, zero for stm means no TM
-    for (auto* t : {&limits.time[WHITE], &limits.time[BLACK], &limits.movetime})
-        if (*t < 0)
-            *t = 1;
+    // Sanitize time values. Zero for the side to move means no time management: an empty clock
+    // must not lead to an endless search, unless the search is limited (or not) in another way.
+    constexpr TimePoint MaxTime = 1000000000000;
+    const bool otherLimit = limits.depth || limits.nodes || limits.movetime || limits.mate
+                         || limits.infinite || limits.perft;
+
+    for (Color c : {WHITE, BLACK})
+    {
+        if (limits.time[c] < 0 || (limits.time[c] == 0 && hasClock[c] && !otherLimit))
+            limits.time[c] = 1;
+        limits.time[c] = std::min(limits.time[c], MaxTime);
+        limits.inc[c]  = std::clamp(limits.inc[c], TimePoint(0), MaxTime);
+    }
+    if (limits.movetime < 0)
+        limits.movetime = 1;
 
     return limits;
 }

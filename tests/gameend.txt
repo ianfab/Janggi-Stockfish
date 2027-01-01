@@ -1,0 +1,42 @@
+# Games that end with their last move, for tests/uci.py: rules; reason; start position; moves; result for the side
+# to move. The results were produced with Fairy-Stockfish (pyffish), except for the last line, which is a game that
+# goes on: the chariot has made only four moves back and forth.
+janggi;moverule;rnba1abnr/4k4/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/4K4/RNBA1ABNR w - - 98 1;i1i3 e9e9;loss
+janggi;bikjang;4k4/9/9/9/9/9/9/9/9/4K4 w - - 0 1;e1e1;win
+janggi;repetition;3k5/9/9/4r4/9/9/4R4/9/9/3K5 w - - 0 1;e4d4 d10e10 d4e4 e10d10 e4d4 d10e10 d4e4 e7e4 d1d2 e4e7 d2d1 e7e4 d1d2 e4e7 d2d1 e7e4;loss
+janggi;moverule;4ka3/9/4c4/9/9/9/9/4C4/9/3AK4 w - - 93 1;e1e1 f10f9 e1e1 f9f10 e1e1 f10f9 e1e1;win
+janggi;repetition;4k4/4a4/9/9/9/9/4p4/9/4A4/3RK4 w - - 0 1;d1d10 e10d10 e2f2 d10e10 f2f1 e10d10 f1f2 d10e10 f2f1 e10d10 f1f2;win
+janggi;moverule;3a1k3/9/9/9/9/9/9/9/4R4/4K4 b - - 93 1;f10f10 e2e6 d10d9 e1e2 d9d10 e6e7 f10f9;win
+janggi;passes;5k3/9/3r5/9/9/9/9/3R5/9/4K4 w - - 0 1;e1e1 f10f10;loss
+janggi;passes;rnba1abnr/4k4/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/4K4/RNBA1ABNR w - - 0 1;a4b4 e9e9 e2f3 e9d9 g4g5 e7f7 f3f3 a7b7 b1c3 d9d9 a1a9 d9d8 e4f4 d8d8 g5f5 b8g8 f5g5 f7e7 c1e4 e7f7 f3f3 d8d8;loss
+janggi;bikjang;4k4/9/9/9/9/9/9/9/9/4K4 w - - 96 1;e1e1;win
+janggi;passes;3k5/9/9/4r4/9/9/4R4/9/9/3K5 w - - 0 1;d1e2 e7e4 e2f2 d10e9 f2f1 e9e8 f1f1 e8e8;loss
+janggi;passes;4ka3/9/4c4/9/9/9/9/4C4/9/3AK4 w - - 0 1;e1e2 e10e10 e3e1 e10e10 e2f3 e10e10 e1a1 e10e10 f3e2 e10e10 a1e1 e10e10 e2e2;win
+janggi;repetition;5k3/9/3r5/9/9/9/9/3R5/9/4K4 w - - 98 1;d3d7 d8d7 e1e2 d7d8 e2e1 d8d4 e1e2 d4d9 e2f3 f10e9 f3e2 e9d8 e2f3 d8e9 f3f2 e9d8 f2f3 d8e9;loss
+janggi;bikjang;4k4/9/9/9/9/9/9/9/9/4K4 w - - 0 1;e1e1;win
+janggi;repetition;4ka3/9/4c4/9/9/9/9/4C4/9/3AK4 w - - 0 1;e1e1 f10f9 e1e1 f9e9 e1e1 e9f9 e1e1 f9e9 e1e1 e9f9;loss
+janggi;moverule;4k4/4a4/9/9/9/9/4p4/9/4A4/3RK4 w - - 98 1;d1b1 e10e10;win
+janggi;bikjang;3k5/9/9/4r4/9/9/4R4/9/9/3K5 w - - 0 1;d1d1;win
+janggi;perpetual;5k3/9/3r5/9/9/9/9/3R5/9/4K4 w - - 0 1;d3d7 d8e9 d7e7 e9d8 e7d7 d8e9 d7e7 e9h9 e7f7 f10e9 f7e7 e9f10 e7f7 f10e9 f7e7 e9f10;loss
+janggi;perpetual;rnba1abnr/4k4/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/4K4/RNBA1ABNR w - - 0 1;c4b4 e9e9 b4c4 e9e9 a4a5 b10c8 e4d4 c8b10 i4i5 b10c8 i5i6 c8b10 b1a3 b10c8 a3b5 b8e8 g1e4 e7f7 e4g1 f7e7 g1e4 e7f7 e4g1 f7e7;win
+janggi;perpetual;3a1k3/9/9/9/9/9/9/9/4R4/4K4 b - - 0 1;d10d9 e2f3 f10e9 f3e2 e9f10 e2f1 f10e9 f1e2 e9f10;loss
+janggi;perpetual;5k3/9/3r5/9/9/9/9/3R5/9/4K4 w - - 0 1;d3f3 f10e10 f3e3 e10f10 e3f3 f10e10 f3e3 e10f10 e3f3;win
+janggimodern;moverule;rnba1abnr/4k4/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/4K4/RNBA1ABNR w - - 198 1;i1i3 e9e9;loss
+janggimodern;repetition;4k4/9/9/9/9/9/9/9/9/4K4 w - - 0 1;e1e1 e10d10 e1e1 d10e10 e1e1 e10d10 e1e1 d10d9 e1d1 d9d10 d1e1 d10d9 e1d1 d9d10 d1e1;win
+janggimodern;moverep;3k5/9/9/4r4/9/9/4R4/9/9/3K5 w - - 0 1;e4d4 d10e9 d4e4 e9d10 e4d4 d10e9 d4e4 e9d10 e4d4;win
+janggimodern;moverule;4ka3/9/4c4/9/9/9/9/4C4/9/3AK4 w - - 196 1;e1e2 e10d10 e2d3 f10f9;loss
+janggimodern;moverep;4k4/4a4/9/9/9/9/4p4/9/4A4/3RK4 w - - 0 1;d1d6 e10e10 d6d1 e10e10 d1d6 e10e10 d6d1 e10e10 d1d6;win
+janggimodern;moverule;3a1k3/9/9/9/9/9/9/9/4R4/4K4 b - - 196 1;f10f10 e2f1 f10e9 f1f7;loss
+janggimodern;passes;5k3/9/3r5/9/9/9/9/3R5/9/4K4 w - - 0 1;e1e2 d8e9 d3e3 e9i9 e3c3 f10f10 e2d2 i9g9 c3c6 g9d9 d2e2 f10e10 e2e2 e10e10;loss
+janggimodern;passes;rnba1abnr/4k4/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/4K4/RNBA1ABNR w - - 0 1;e2e2 e9e9;loss
+janggimodern;moverule;4k4/9/9/9/9/9/9/9/9/4K4 w - - 198 1;e1e1 e10f10;loss
+janggimodern;moverep;3k5/9/9/4r4/9/9/4R4/9/9/3K5 w - - 0 1;d1d1 e7e10 e4e6 e10e8 e6e4 e8e10 e4e6 e10e8 e6a6 e8e10;win
+janggimodern;passes;4ka3/9/4c4/9/9/9/9/4C4/9/3AK4 w - - 0 1;e1e1 e10e10;loss
+janggimodern;repetition;4k4/4a4/9/9/9/9/4p4/9/4A4/3RK4 w - - 0 1;d1d10 e9d10 e1f1 d10e9 f1e1 e9d10 e1f1 d10e9 f1e1 e9d10 e1f1 d10e9 f1e1 e9d10;loss
+janggimodern;repetition;3a1k3/9/9/9/9/9/9/9/4R4/4K4 b - - 0 1;d10e10 e2a2 f10f10 a2e2 f10f10 e2e10 f10e10 e1e1 e10f10 e1e1 f10e10 e1e1 e10f10 e1e1 f10e10 e1f1 e10f10 f1e1 f10e10;loss
+janggimodern;passes;rnba1abnr/4k4/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/4K4/RNBA1ABNR w - - 0 1;e4f4 g7h7 d1e1 e7e6 e2d3 c7d7 d3d3 a10a9 i4h4 e6f6 g4g5 b10c8 h4g4 e9e9 d3d3;win
+janggimodern;repetition;3k5/9/9/4r4/9/9/4R4/9/9/3K5 w - - 193 1;e4d4 d10e10 d4d10 e10d10 d1d1 d10e10 d1d1 e7e2 d1e2 e10e9 e2f1 e9d8 f1e2 d8d9 e2f1 d9d8 f1e2 d8d9 e2f1 d9d8 f1e2 d8e8 e2f1 e8e8 f1e2 e8f8 e2f1 f8e8 f1e2 e8e9 e2f1 e9e8 f1e2 e8e9 e2e2 e9e8 e2e2;win
+janggimodern;moverep;4k4/4a4/9/9/9/9/4p4/9/4A4/3RK4 w - - 196 1;d1d10 e9d10 e1f1 d10e9 e2e1 e9d10 e1e2 d10e9 e2e1 e9d10 e1e2 d10e9 e2e1 e10f10 e1e2 e9e8 e2f2 e4f4 f2e2 f4e4 e2f2 e4f4 f2e2 f4e4 e2f2 e4f4;win
+janggimodern;mate;4k4/4a4/9/9/9/9/4p4/9/4A4/3RK4 w - - 0 1;d1d4 e10e10 e2f1 e10f10 e1e1 e9f8 e1e1 f8f9 d4d10;mate
+janggimodern;perpetual;5k3/9/3r5/9/9/9/9/3R5/9/4K4 w - - 193 1;d3d8 f10f9 d8d3 f9e9 d3d8 e9f9 d8d3 f9e9 d3d8 e9f9 d8d9 f9f10 d9d8 f10f9;win
+janggimodern;goes on;9/9/5k3/9/9/9/9/9/9/r2K5 w - - 9 1;d1d2 a1g1 d2e2 g1a1 e2d2 a1g1 d2e2 g1a1;none

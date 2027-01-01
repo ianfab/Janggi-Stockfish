@@ -215,6 +215,11 @@ void Engine::go(Search::LimitsType& limits) {
     assert(limits.perft == 0);
     verify_network();
 
+    // A search that only ends on command has to be stopped first, or this would wait forever
+    if (endlessSearch || threads.main_manager()->ponder)
+        stop();
+    endlessSearch = limits.infinite;
+
     threads.start_thinking(pos, limits);
 }
 void Engine::stop() { threads.stop = true; }
@@ -257,7 +262,8 @@ std::optional<PositionSetError> Engine::set_position(const std::string&         
         auto m = UCIEngine::to_move(pos, move);
 
         if (m == Move::none())
-            return PositionSetError("Illegal move: " + move);
+            return PositionSetError("Illegal move: " + move
+                                    + (MoveList<ALL>(pos).size() ? "" : " (the game is over)"));
 
         pos.do_move(m);
     }

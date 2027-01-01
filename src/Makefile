@@ -991,7 +991,7 @@ help:
 	echo "build                   > skip profile-guided optimization" && \
 	echo "net                     > (no-op) the network is part of the repository" && \
 	echo "strip                   > Strip executable" && \
-	echo "install                 > Install executable" && \
+	echo "install                 > Install executable as janggi-stockfish" && \
 	echo "clean                   > Clean up" && \
 	echo "" && \
 	echo "Supported archs:" && \
@@ -1146,8 +1146,8 @@ strip:
 
 install:
 	-mkdir -p -m 755 $(BINDIR)
-	-cp $(EXE) $(BINDIR)
-	$(STRIP) $(BINDIR)/$(EXE)
+	cp $(EXE) $(BINDIR)/janggi-$(EXE)
+	$(STRIP) $(BINDIR)/janggi-$(EXE)
 
 # clean all
 clean: objclean profileclean universalclean
@@ -1363,7 +1363,7 @@ ifneq ($(UNIVERSAL_SLICE),true)
 nnue.o: $(NET_FILE) $(NET_FILE_MODERN)
 endif
 CXXFLAGS += '-DNNUE_DEFAULT_NET="$(NET_FILE)"' '-DNNUE_MODERN_NET="$(NET_FILE_MODERN)"'
-CXXFLAGS += -DNNUE_EMBED_DIR=$(CURDIR)
+CXXFLAGS += '-DNNUE_EMBED_DIR="$(CURDIR)"'
 
 ifeq ($(ANALYZE_ONLY),yes)
 %.o: $$(source_file) FORCE
@@ -1488,7 +1488,7 @@ $(TEMP_DIR):
 	@mkdir -p $@
 
 # The networks are embedded only once and shared by every sub-arch
-embed_flags = -DNNUE_EMBED_DIR=$(CURDIR) \
+embed_flags = '-DNNUE_EMBED_DIR="$(CURDIR)"' \
               '-DNNUE_DEFAULT_NET="$(NET_FILE)"' '-DNNUE_MODERN_NET="$(NET_FILE_MODERN)"'
 embed_cmd = $(CXX) -O2 -std=c++20 $(embed_flags) $(mac_target_flags) $(EXTRACXXFLAGS) -c $(UNIVERSAL_SRC_DIR)/nnue_embed.cpp -o $@
 $(NNUE_EMBED_OBJ): $(UNIVERSAL_SRC_DIR)/nnue_embed.cpp nnue_embed.h $(NET_FILE) $(NET_FILE_MODERN) $$(call check_force,$$(call cmd_record,$$(embed_cmd))) | $(TEMP_DIR)

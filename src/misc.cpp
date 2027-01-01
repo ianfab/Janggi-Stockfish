@@ -180,7 +180,7 @@ std::string engine_version_info() {
 
 std::string engine_info(bool to_uci) {
     return engine_version_info() + (to_uci ? "\nid author " : " by ")
-         + "the Stockfish developers (see AUTHORS file)";
+         + "the Janggi-Stockfish and Stockfish developers (see AUTHORS file)";
 }
 
 

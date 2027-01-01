@@ -958,8 +958,9 @@ bool Position::is_game_end_full(Value& result, int ply) const {
 
     if ((st->repetition || GameRules.moveRepetitionIllegal) && end >= 4)
     {
-        // The Janggi move repetition rule: the side that just moved keeps moving a piece
-        // back and forth (while the other side does the same or passes) without check
+        // The Janggi move repetition rule: the side that just moved has moved the same piece back and
+        // forth for the fifth time in a row, without having been in check. What the other side does
+        // does not matter, and giving check is no excuse.
         int moveRepetition = 0;
         if (GameRules.moveRepetitionIllegal && st->move.is_ok() && !st->move.is_pass()
             && !prev_state(1)->checkersBB && !prev_state(3)->checkersBB)
@@ -999,9 +1000,9 @@ bool Position::is_game_end_full(Value& result, int ply) const {
                     }
                     else
                     {
-                        // stp2 can be the state of a search null move, which has no
-                        // squares. The root state (Move::none()) reads as a1, like in FSF.
-                        if (!stp2->capturedPiece && stp2->move != Move::null()
+                        // stp2 can be the state of a search null move or the root state, which have
+                        // no squares
+                        if (!stp2->capturedPiece && stp2->move.is_ok()
                             && stp->move.from_sq() == Square(stp2->move.raw() & 0x7F))
                         {
                             result = convert_mate_value(VALUE_MATE, ply);

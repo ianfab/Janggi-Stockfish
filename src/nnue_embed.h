@@ -41,11 +41,9 @@ extern const unsigned char gEmbeddedModernEnd[];
     // .incbin is resolved by the assembler, which with LTO does not run in the source
     // directory: the Makefile passes the absolute source directory in NNUE_EMBED_DIR.
     #ifndef NNUE_EMBED_DIR
-        #define NNUE_EMBED_DIR .
+        #define NNUE_EMBED_DIR "."
     #endif
-    #define NNUE_STR2(x) #x
-    #define NNUE_STR(x) NNUE_STR2(x)
-    #define NNUE_EMBED_PATH(name) NNUE_STR(NNUE_EMBED_DIR) "/" name
+    #define NNUE_EMBED_PATH(name) NNUE_EMBED_DIR "/" name
 
     #if defined(__APPLE__)
         #define NNUE_SYM(x) "_" #x

@@ -9,7 +9,24 @@ The rules follow the Janggi variants of
 or pyffish can be used with the engine.
 
 Like most engines, Janggi-Stockfish is a command line program. To play or analyse with it you need a graphical
-user interface that supports UCI and Janggi.
+user interface (GUI) that supports UCI and Janggi.
+
+Source code, downloads and bug reports: https://github.com/ianfab/Janggi-Stockfish
+
+## Download and installation
+
+1. Download the archive for your system from the [releases](https://github.com/ianfab/Janggi-Stockfish/releases) and
+   unpack it. Nothing else is needed: the networks are part of the program.
+2. Add the program to your GUI as a new UCI engine: the file `janggi-stockfish-...` in the unpacked folder (on Windows
+   it ends in `.exe`). An example of a GUI with Janggi is [LiGround](https://github.com/ml-research/liground).
+3. If the GUI does not choose the rules itself, set the engine option `UCI_Variant`, see below.
+
+Starting the program directly only opens a window for typing commands.
+
+The programs are not signed, so the system may block them at the first start:
+
+* Windows: choose "More info" and "Run anyway".
+* macOS: in a terminal, run `xattr -d com.apple.quarantine` followed by the path of the program.
 
 ## Compiling
 
@@ -20,6 +37,7 @@ make -j build ARCH=x86-64-avx2
 ```
 
 `make help` lists the supported architectures and compilers.
+`make install` copies the program to `/usr/local/bin/janggi-stockfish`.
 `ARCH=x86-64-universal` builds one program for all x86-64 processors, which chooses the fastest code at the start.
 Nothing is downloaded: the default networks are part of the repository and embedded into the binary.
 
@@ -28,7 +46,8 @@ Nothing is downloaded: the default networks are part of the repository and embed
 `UCI_Variant` selects the rule set:
 
 * `janggi` (default): with bikjang, 50-move rule, threefold repetition
-* `janggimodern`: without bikjang, 100-move rule, fourfold repetition, and repeating a move back and forth is illegal
+* `janggimodern`: without bikjang, 100-move rule, fourfold repetition, and moving a piece back and forth
+  for too long loses
 
 The exact rules are described in [docs/RULES.md](docs/RULES.md). Notation:
 
@@ -39,6 +58,11 @@ The exact rules are described in [docs/RULES.md](docs/RULES.md). Notation:
 * A pass is written as the general moving to its own square, e.g. `e2e2`.
 
 The option `Skill Level` makes the engine weaker, from 20 (full strength, default) down to 0.
+
+In games without an increment, a higher value of `Move Overhead` protects against losses on time if the GUI or the
+connection is slow.
+
+An invalid position or an illegal move in the command `position` ends the program with an error message.
 
 Besides the UCI commands there are `d` (show the position), `eval`, `bench` and `go perft N`.
 
@@ -69,6 +93,7 @@ set `seed`, use another seed, as the same one repeats the same games.
 
 * `tests/perft.sh`: move counts of a set of positions
 * `tests/unit_test.sh`: consistency of move generation, legality, check detection and the accumulator updates
+* `tests/uci.py`: behaviour towards a GUI, and games that end by each rule
 * `tests/perft_compare.py`, `tests/gameend_compare.py`: comparison of the move generation and of the end of the game
   with Fairy-Stockfish (binary) and pyffish
 * `tests/nnue_exact.py`: comparison of the network output with a reference implementation in Python
@@ -77,6 +102,7 @@ Every commit that changes the search or the evaluation states the node count of 
 
 ## Terms of use
 
-Janggi-Stockfish is free and distributed under the
-[GNU General Public License version 3](Copying.txt) (GPL v3), like Stockfish. The authors of Stockfish are listed
-in [AUTHORS](AUTHORS).
+Janggi-Stockfish is free software and distributed under the
+[GNU General Public License version 3](Copying.txt) (GPL v3), like Stockfish. The source code of every
+release is available on its [release page](https://github.com/ianfab/Janggi-Stockfish/releases). The authors of Stockfish
+are listed in [AUTHORS](AUTHORS).

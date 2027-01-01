@@ -1,5 +1,6 @@
-# Builds the binaries of a release and tests them. A tag v* creates a draft pre-release with the
-# archives, which becomes visible when it is published by hand. A manual run only builds and tests.
+# Builds the binaries of a release and tests them. A tag v* creates a draft with the archives, which becomes
+# visible when it is published by hand. Tags with a hyphen (v1.0.0-rc1) are marked as a pre-release.
+# A manual run only builds and tests.
 name: Release
 on:
   workflow_dispatch:
@@ -32,6 +33,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 100
 
+      - name: The release notes have to name the tag
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: head -1 .github/release_notes.md | grep -qwF -- "$TAG"
+
       - name: Build
         run: make -j4 -C src build ARCH=x86-64-avx2
 
@@ -48,6 +55,9 @@ jobs:
           stated=$(git log -100 --format=%B | sed -n 's/^Bench: *\([0-9]\+\)$/\1/p' | head -1)
           test -n "$janggimodern"
           test "$janggi" = "$stated" || { echo "The commit messages state bench $stated"; exit 1; }
+
+      - name: UCI and end of the game
+        run: python3 tests/uci.py src/stockfish
 
   Linux:
     needs: Reference
@@ -147,6 +157,7 @@ jobs:
     timeout-minutes: 45
     env:
       NAME: janggi-stockfish-macos-apple-silicon
+      MACOSX_VERSION_MIN: "11.0" # named in the release notes
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -154,8 +165,15 @@ jobs:
 
       - name: Build
         run: |
-          make -j3 -C src profile-build ARCH=apple-silicon COMP=clang
+          make -j3 -C src profile-build ARCH=apple-silicon COMP=clang MACOSX_VERSION_MIN=$MACOSX_VERSION_MIN
           strip src/stockfish
+
+      - name: Runs on old versions of macOS
+        run: |
+          vtool -show-build src/stockfish | tee build.txt
+          grep -q "minos $MACOSX_VERSION_MIN" build.txt
+          # a function of the C++ library that came with macOS 13.4
+          ! nm -u src/stockfish | grep verbose_abort
 
       - name: Perft
         run: tests/perft.sh src/stockfish
@@ -177,9 +195,36 @@ jobs:
           name: macos
           path: ${{ env.NAME }}.tar.gz
 
+  # The emulator above has no processor with AVX2 but without fast BMI2 instructions, like AMD Zen 2
+  LinuxPackage:
+    needs: [Reference, Linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: linux
+
+      - name: Check the packaged program
+        run: |
+          tar -xzf janggi-stockfish-linux-x86-64.tar.gz
+          exe=janggi-stockfish-linux-x86-64/janggi-stockfish-linux-x86-64
+          python3 tests/uci.py $exe
+          printf 'uci\nquit\n' | $exe | grep -F "id name Janggi-Stockfish $ENGINE_VERSION"
+          sudo apt-get update -q && sudo apt-get install -qy qemu-user
+          printf '#!/bin/sh\nexec qemu-x86_64 -cpu EPYC-Rome %s "$@"\n' "$PWD/$exe" > zen2
+          chmod +x zen2
+          ./zen2 compiler | grep "architecture.*: x86-64-avx2$"
+          test "$(scripts/bench_nodes.sh ./zen2 janggi)" = "${{ needs.Reference.outputs.janggi }}"
+          test "$(scripts/bench_nodes.sh ./zen2 janggimodern)" = "${{ needs.Reference.outputs.janggimodern }}"
+
   Draft:
     if: github.event_name == 'push'
-    needs: [Linux, Windows, macOS]
+    needs: [Linux, LinuxPackage, Windows, macOS]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -200,5 +245,6 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           (cd files && sha256sum * > SHA256SUMS.txt)
-          gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
+          case $TAG in *-*) kind=--prerelease;; *) kind=;; esac
+          gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft $kind \
             --title "Janggi-Stockfish $TAG" --notes-file .github/release_notes.md

@@ -144,19 +144,21 @@ def test_clocks():
     e.quit()
 
 
-def test_long_game_without_increment():
-    """The time has to last for 600 plies, with both sides always equally short of time"""
-    e = Engine("setoption name UCI_Variant value janggimodern", "isready")
-    e.until("readyok")
-    left = 1000.0
-    for ply in range(0, 600, 2):
-        # only the clock and the move number matter for the time management
-        e.send(f"position fen rnba1abnr/4k4/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/4K4/RNBA1ABNR w - - 0 {ply // 2 + 1}")
-        begin = time.time()
-        e.send(f"go wtime {max(1, int(left))} btime {max(1, int(left))}")
-        e.until("bestmove")
-        left -= 1000 * (time.time() - begin)
-    assert left > 0, f"{left:.0f} ms left"
+def test_little_time_without_increment():
+    """Below 300 ms the engine has to move at once without an increment, as the game can still be long"""
+    def nodes(clock):
+        # with 1000 nodes counted as 1 ms the result does not depend on the speed of the machine
+        e = Engine("setoption name nodestime value 1000",
+                   "position fen r1ba1ab1r/4k4/1cn3nc1/p1p1p1p1p/9/9/P1P1P1P1P/1CN3NC1/4K4/R1BA1AB1R w - - 0 101",
+                   f"go {clock}")
+        n = [int(m[1]) for l in e.until("bestmove") if (m := re.search(r" nodes (\d+)", l))][-1]
+        e.quit()
+        return n
+
+    assert nodes("wtime 280 btime 280") < 1000
+    # but not earlier, as this costs strength, and not with an increment
+    assert nodes("wtime 400 btime 400") > 5000
+    assert nodes("wtime 280 btime 280 winc 50 binc 50") > 5000
 
 
 def test_network_errors():

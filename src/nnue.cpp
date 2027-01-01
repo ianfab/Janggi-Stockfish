@@ -22,12 +22,15 @@
 #include "nnue.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <sstream>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "memory.h"
@@ -867,8 +870,11 @@ const std::string& loaded_name() { return netName; }
 
 u32 generation() { return netGeneration; }
 
+// Far above the size of any supported network
+constexpr std::uintmax_t MaxFileSize = 64 * 1024 * 1024;
+
 std::optional<std::string>
-load(const std::string& evalFile, const std::string& binaryDirectory, bool* ok) {
+load(const std::string& evalFile, const std::filesystem::path& binaryDirectory, bool* ok) {
 
     bool  dummy;
     bool& success = ok ? *ok : dummy;
@@ -892,7 +898,7 @@ load(const std::string& evalFile, const std::string& binaryDirectory, bool* ok) 
         const unsigned char* data = janggi ? gEmbeddedNNUEData : gEmbeddedModernData;
         const unsigned char* end  = janggi ? gEmbeddedNNUEEnd : gEmbeddedModernEnd;
         if (!install(data, usize(end - data), base, err))
-            return "info string ERROR: cannot use the embedded network: " + err;
+            return "ERROR: cannot use the embedded network: " + err;
         netSource = "embedded";
         success   = true;
         return std::nullopt;
@@ -900,28 +906,34 @@ load(const std::string& evalFile, const std::string& binaryDirectory, bool* ok) 
 #endif
 
     // 2. a network file (as given, or relative to the binary directory)
-    std::vector<std::string> candidates{evalFile};
+    std::vector<std::pair<std::filesystem::path, std::string>> candidates{
+      {path_from_utf8(evalFile), evalFile}};
     if (!binaryDirectory.empty())
-        candidates.push_back(binaryDirectory + "/" + evalFile);
+        candidates.emplace_back(binaryDirectory / path_from_utf8(evalFile),
+                                evalFile + " in the directory of the engine");
 
-    for (const auto& path : candidates)
+    for (const auto& [path, name] : candidates)
     {
-        std::ifstream f(path, std::ios::binary | std::ios::ate);
-        if (!f)
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(path, ec))
             continue;
-        const std::streamsize size = f.tellg();
-        std::vector<u8>       buf(usize(size > 0 ? size : 0));
-        f.seekg(0);
-        if (size <= 0 || !f.read(reinterpret_cast<char*>(buf.data()), size))
+        const auto size = std::filesystem::file_size(path, ec);
+        if (ec)
             continue;
+        if (size > MaxFileSize)
+            return "ERROR: cannot use network " + name + ": the file is too large";
+        std::vector<u8> buf(static_cast<usize>(size));
+        std::ifstream   f(path, std::ios::binary);
+        if (!f.read(reinterpret_cast<char*>(buf.data()), std::streamsize(size)))
+            return "ERROR: cannot read network " + name;
         if (!install(buf.data(), buf.size(), base, err))
-            return "info string ERROR: cannot use network " + path + ": " + err;
-        netSource = path;
+            return "ERROR: cannot use network " + name + ": " + err;
+        netSource = name;
         success   = true;
-        return "info string NNUE evaluation using " + path;
+        return "NNUE evaluation using " + name;
     }
 
-    return "info string ERROR: network file " + evalFile + " not found";
+    return "ERROR: network file " + evalFile + " not found";
 }
 
 namespace {

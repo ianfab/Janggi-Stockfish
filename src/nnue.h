@@ -25,6 +25,7 @@
 #ifndef NNUE_H_INCLUDED
 #define NNUE_H_INCLUDED
 
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -84,7 +85,9 @@ const std::string& loaded_name();
 // Returns an info/error message; 'ok' tells whether the requested network is now in use. On failure the
 // previously loaded network is kept.
 std::optional<std::string>
-load(const std::string& evalFile, const std::string& binaryDirectory, bool* ok = nullptr);
+load(const std::string&           evalFile,
+     const std::filesystem::path& binaryDirectory,
+     bool*                        ok = nullptr);
 
 // Changes whenever another network is installed (accumulators computed before are then invalid)
 u32 generation();

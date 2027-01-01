@@ -137,7 +137,7 @@ void UCIEngine::loop() {
         else if (token == "position")
             position(is);
         else if (token == "ucinewgame")
-            engine.search_clear();
+            apply_idle([&] { engine.search_clear(); });
         else if (token == "isready")
             sync_cout << "readyok" << sync_endl;
 
@@ -151,7 +151,11 @@ void UCIEngine::loop() {
         else if (token == "eval")
             engine.trace_eval();
         else if (token == "generate_training_data")
-            Tools::generate_training_data(is, engine.get_options());
+            apply_idle([&] {
+                Tools::generate_training_data(is, engine.get_options(),
+                                              engine.get_binary_directory());
+                engine.reload_network();  // the generator loads networks as well
+            });
         else if (token == "gameend")
             sync_cout << engine.game_end_info() << sync_endl;
         else if (token == "compiler")
@@ -473,11 +477,7 @@ void UCIEngine::setoption(std::istringstream& is) {
 }
 
 u64 UCIEngine::perft(const Search::LimitsType& limits) {
-    auto result = engine.perft(engine.fen(), limits.perft);
-    if (auto err = std::get_if<PositionSetError>(&result))
-        terminate_on_critical_error(err->what());
-
-    auto nodes = std::get<u64>(result);
+    auto nodes = engine.perft(limits.perft);
     sync_cout << "\nNodes searched: " << nodes << "\n" << sync_endl;
     return nodes;
 }
@@ -524,7 +524,8 @@ int win_rate_model(Value v) {
 std::string UCIEngine::format_score(const Score& s) {
     const auto format =
       overload{[](Score::Mate mate) -> std::string {
-                   auto m = (mate.plies > 0 ? (mate.plies + 1) : mate.plies) / 2;
+                   // Rounded away from zero: a game can also be lost by counting after an own move
+                   auto m = (mate.plies > 0 ? mate.plies + 1 : mate.plies - 1) / 2;
                    return std::string("mate ") + std::to_string(m);
                },
                [](Score::InternalUnits units) -> std::string {

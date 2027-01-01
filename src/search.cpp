@@ -566,8 +566,11 @@ bool Search::Worker::iterative_deepening() {
         }
 
         // Have we found a "mate in x" after a completed iteration?
-        if (limits.mate && !threads.stop && is_mate_or_mated(rootMoves[0].score)
-            && VALUE_MATE - std::abs(rootMoves[0].score) <= 2 * limits.mate)
+        // Games decided by an adjudication rule are reported as mates, too.
+        if (limits.mate && !threads.stop && is_decisive(rootMoves[0].score)
+            && (is_mate_or_mated(rootMoves[0].score) ? VALUE_MATE : VALUE_ADJUDICATED)
+                   - std::abs(rootMoves[0].score)
+                 <= 2 * limits.mate)
             threads.stop = true;
 
         if (!mainThread)
@@ -622,7 +625,8 @@ bool Search::Worker::iterative_deepening() {
             // or if we know that there are no better moves in the analysed line(s).
             if (elapsedTime > std::min(totalTime, double(mainThread->tm.maximum()))
                 || rootMoves[multiPV - 1].score >= mate_in(3) || rootMoves[0].score == mated_in(2)
-                || rootMoves[multiPV - 1].score >= VALUE_ADJUDICATED - 3
+                || (rootMoves[multiPV - 1].score >= VALUE_ADJUDICATED - 3
+                    && !is_mate(rootMoves[multiPV - 1].score))
                 || rootMoves[0].score == -VALUE_ADJUDICATED + 2)
             {
                 // If we are allowed to ponder do not stop the search now but
@@ -653,7 +657,9 @@ bool Search::Worker::iterative_deepening() {
         {
             const auto bestScore = rootMoves[0].score;
             std::swap(rootMoves[0], *std::find(rootMoves.begin(), rootMoves.end(), pick));
-            if (is_loss(rootMoves[0].score) && rootMoves[0].score < bestScore)
+            rootMoves[0].unset_inexact();
+            if (rootMoves[0].score != -VALUE_INFINITE && is_loss(rootMoves[0].score)
+                && rootMoves[0].score < bestScore)
                 rootMoves[0].inexactLower = true;
             uciPvSent = false;
         }

@@ -19,6 +19,7 @@
 #ifndef GENSFEN_H_INCLUDED
 #define GENSFEN_H_INCLUDED
 
+#include <filesystem>
 #include <sstream>
 
 #include "position.h"
@@ -31,7 +32,9 @@ namespace Stockfish::Tools {
 // variant-nnue-tools ".bin" format (PackedSfenValue, 72 bytes/position for Janggi).
 // Everything lives in gensfen.cpp and uses the normal engine/search
 // unchanged (one single-threaded Engine instance per game thread).
-void generate_training_data(std::istringstream& is, const OptionsMap& mainOptions);
+void generate_training_data(std::istringstream&          is,
+                            const OptionsMap&            mainOptions,
+                            const std::filesystem::path& binaryDirectory);
 
 // Packs a position into the 64 byte PackedSfen of variant-nnue-tools (janggi: DATA_SIZE 512)
 void pack_sfen(const Position& pos, u8 out[64]);

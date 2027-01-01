@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -39,6 +40,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include "engine.h"
@@ -76,7 +78,7 @@ struct BitStream {
     }
     void write_n_bit(int d, int n) {
         for (int i = 0; i < n; ++i)
-            write_one_bit(d & (1 << i));
+            write_one_bit(i < 31 && (d >> i) & 1);
     }
     u8* data;
     int cursor = 0;
@@ -211,10 +213,21 @@ class Generator {
         std::string name = params.outputFileName;
         if (name.size() < 4 || name.compare(name.size() - 4, 4, ".bin") != 0)
             name += ".bin";
+        outName = name;
+
+        // New records are appended, so a partial record at the end would shift all of them
+        std::error_code ec;
+        const auto      path = path_from_utf8(name);
+        if (const auto size = std::filesystem::file_size(path, ec);
+            !ec && size % sizeof(PackedSfenValue) != 0)
+        {
+            std::cout << "ERROR: the size of " << name << " is not a multiple of "
+                      << sizeof(PackedSfenValue) << " bytes" << std::endl;
+            return;
+        }
         out = std::fopen(name.c_str(), "ab");
         if (!out)
-            std::cerr << "ERROR: cannot open " << name << " for writing" << std::endl;
-        outName = name;
+            std::cout << "ERROR: cannot open " << name << " for writing" << std::endl;
     }
 
     ~Generator() {
@@ -261,7 +274,7 @@ class Generator {
     FILE*                                   out = nullptr;
     std::string                             outName;
     std::atomic<u64>                        written{0}, draws{0}, games{0};
-    std::atomic<bool>                       quit{false};
+    std::atomic<bool>                       quit{false}, writeError{false};
     std::chrono::steady_clock::time_point   startTime;
     u64                                     lastReportCount = 0;
     std::chrono::steady_clock::time_point   lastReportTime;
@@ -306,13 +319,18 @@ bool Generator::commit(std::vector<PackedSfenValue>& recs, int result, Color res
             quit = true;
             break;
         }
-        std::fwrite(&r, sizeof(PackedSfenValue), 1, out);
+        if (std::fwrite(&r, sizeof(PackedSfenValue), 1, out) != 1)
+        {
+            writeError = quit = true;
+            break;
+        }
         ++written;
         draws += r.gameResult == 0;
     }
     if (written >= params.count)
         quit = true;
-    std::fflush(out);
+    if (std::fflush(out) != 0)
+        writeError = quit = true;
     return quit;
 }
 
@@ -526,6 +544,12 @@ void Generator::run() {
         t.join();
 
     report(true);
+    if (writeError)
+    {
+        std::cout << "ERROR: writing to " << outName << " failed, its last records are incomplete"
+                  << std::endl;
+        return;
+    }
     std::cout << "INFO: wrote " << written.load() << " positions (" << written.load() * 72
               << " bytes) to " << outName << std::endl;
 }
@@ -536,13 +560,33 @@ void Generator::run() {
 // UCI command
 // ---------------------------------------------------------------------------------------------
 
-void generate_training_data(std::istringstream& is, const OptionsMap& mainOptions) {
+void generate_training_data(std::istringstream&          is,
+                            const OptionsMap&            mainOptions,
+                            const std::filesystem::path& binaryDirectory) {
 
     Params      p;
     std::string token;
     while (is >> token)
     {
-        auto get = [&](auto& var) { is >> var; };
+        const std::string name  = token;
+        bool              valid = true;
+        auto              get   = [&](auto& var) {
+            using T = std::decay_t<decltype(var)>;
+            std::string value;
+            is >> value;
+            std::istringstream vs(value);
+            if constexpr (std::is_same_v<T, std::string>)
+                var = value;
+            else if constexpr (std::is_same_v<T, bool>)
+            {
+                var = value == "true" || value == "1";
+                valid &= var || value == "false" || value == "0";
+            }
+            else
+                valid &= bool(vs >> var) && vs.peek() == EOF
+                      && !(std::is_unsigned_v<T> && value[0] == '-');
+            valid &= !value.empty();
+        };
         if (token == "depth")
         {
             get(p.depthMin);
@@ -620,6 +664,25 @@ void generate_training_data(std::istringstream& is, const OptionsMap& mainOption
             std::cout << "ERROR: Unknown option " << token << ". Exiting..." << std::endl;
             return;
         }
+        if (!valid)
+        {
+            std::cout << "ERROR: Invalid value for " << name << ". Exiting..." << std::endl;
+            return;
+        }
+    }
+
+    const char* error =
+      p.depthMin < 0 || (p.depthMin == 0 && !p.nodes) ? "the depth must be positive"
+      : p.evalLimit <= 0                              ? "eval_limit must be positive"
+      : p.randomMoveMaxPly < 0 || p.randomMoveCount < 0
+        ? "the limits of the random moves must not be negative"
+      : p.randomMultiPv < 0 || p.randomMultiPv > MAX_MOVES ? "random_multi_pv is out of range"
+      : p.writeMaxPly <= 0                                 ? "write_max_ply must be positive"
+                                                           : nullptr;
+    if (error)
+    {
+        std::cout << "ERROR: " << error << ". Exiting..." << std::endl;
+        return;
     }
 
     p.depthMax = std::max(p.depthMin, p.depthMax);
@@ -638,19 +701,35 @@ void generate_training_data(std::istringstream& is, const OptionsMap& mainOption
     {
         // several books may be given separated by commas (merged; '#' comment lines and ' ;' suffixes are skipped)
         std::istringstream bs(p.book);
+        auto               pos     = std::make_unique<Position>();
+        usize              invalid = 0;
         for (std::string file; std::getline(bs, file, ',');)
         {
-            std::ifstream in(file);
+            std::ifstream in(path_from_utf8(file));
             if (!in)
-                std::cout << "WARNING: Failed to open opening book " << file << std::endl;
+            {
+                std::cout << "ERROR: Failed to open opening book " << file << ". Exiting..."
+                          << std::endl;
+                return;
+            }
             for (std::string line; std::getline(in, line);)
             {
                 if (line.empty() || line[0] == '#')
                     continue;
                 if (auto c = line.find(" ;"); c != std::string::npos)
                     line.erase(c);
-                bookFens.push_back(line);
+                if (pos->set(line))
+                    ++invalid;
+                else
+                    bookFens.push_back(line);
             }
+        }
+        if (invalid)
+            std::cout << "WARNING: skipped " << invalid << " invalid book positions" << std::endl;
+        if (bookFens.empty())
+        {
+            std::cout << "ERROR: no valid position in the opening book. Exiting..." << std::endl;
+            return;
         }
     }
 
@@ -677,15 +756,15 @@ void generate_training_data(std::istringstream& is, const OptionsMap& mainOption
     }
     const std::string evalFile = std::string(mainOptions["EvalFile"]);
     bool              netOk    = false;
-    if (!evalFile.empty() && evalFile != Eval::NNUE::EvalFileAuto)
-        if (auto msg = Eval::NNUE::load(evalFile, "", &netOk))
-            std::cout << *msg << std::endl;
+    const bool        own      = !evalFile.empty() && evalFile != Eval::NNUE::EvalFileAuto;
+    const std::string netFile  = own ? evalFile
+                               : mainOptions["UCI_Variant"] == "janggimodern"
+                                 ? Eval::NNUE::EvalFileModernName
+                                 : Eval::NNUE::EvalFileDefaultName;
+    if (auto msg = Eval::NNUE::load(netFile, binaryDirectory, &netOk))
+        std::cout << *msg << std::endl;
     if (!netOk)
-        if (auto msg = Eval::NNUE::load(mainOptions["UCI_Variant"] == "janggimodern"
-                                          ? Eval::NNUE::EvalFileModernName
-                                          : Eval::NNUE::EvalFileDefaultName,
-                                        ""))
-            std::cout << *msg << std::endl;
+        return;  // no data of another network than the requested one
     std::cout << "INFO: network " << Eval::NNUE::loaded_name() << std::endl;
 
     Generator gen(p, std::move(engines));

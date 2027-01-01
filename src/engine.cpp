@@ -109,7 +109,12 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
       "UCI_Variant", Option("janggi var janggimodern", "janggi",
                             [this](const Option& o) -> std::optional<std::string> {
                                 wait_for_search_finished();
-                                set_rules(o == "janggimodern");
+                                const bool modern = o == "janggimodern";
+                                if (GameRules.bikjang == modern)  // another rule set than before
+                                {
+                                    set_rules(modern);
+                                    search_clear();  // the results depend on the rules
+                                }
                                 // switch to the default network of the new rule set
                                 return netFollowsVariant ? load_network() : std::nullopt;
                             }));
@@ -121,8 +126,8 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
           return load_network();
       }));
 
-    if (auto msg = Eval::NNUE::load(Eval::NNUE::EvalFileDefaultName, binaryDirectory.string()))
-        sync_cout << *msg << sync_endl;
+    if (auto msg = Eval::NNUE::load(Eval::NNUE::EvalFileDefaultName, binaryDirectory))
+        sync_cout << "info string " << *msg << sync_endl;
 
     threads.clear();
     resize_threads();
@@ -133,13 +138,12 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 std::optional<std::string> Engine::load_network() {
     const u32         before = Eval::NNUE::generation();
     const std::string value  = std::string(options["EvalFile"]);
-    const std::string dir    = binaryDirectory.string();
 
     std::optional<std::string> msg;
     bool                       ok = false;
 
     if (!value.empty() && value != Eval::NNUE::EvalFileAuto)
-        msg = Eval::NNUE::load(value, dir, &ok);
+        msg = Eval::NNUE::load(value, binaryDirectory, &ok);
 
     netFollowsVariant = !ok;
     if (!ok)
@@ -147,10 +151,10 @@ std::optional<std::string> Engine::load_network() {
         const std::string name = options["UCI_Variant"] == "janggimodern"
                                  ? Eval::NNUE::EvalFileModernName
                                  : Eval::NNUE::EvalFileDefaultName;
-        const auto        err  = Eval::NNUE::load(name, dir, &ok);
+        const auto        err  = Eval::NNUE::load(name, binaryDirectory, &ok);
         const std::string note = err ? *err
                                : Eval::NNUE::generation() != before || msg
-                                 ? "info string NNUE network " + name
+                                 ? "NNUE network " + name
                                  : "";
         if (!note.empty())
             msg = msg ? *msg + "\n" + note : note;
@@ -164,6 +168,12 @@ std::optional<std::string> Engine::load_network() {
     }
 
     return msg;
+}
+
+void Engine::reload_network() {
+    load_network();
+    search_clear();
+    pos.invalidate_accumulators();
 }
 
 // Without a network there is nothing to evaluate positions with
@@ -185,13 +195,12 @@ void Engine::set_rules(bool modern) {
         GameRules.nFoldRule             = 4;
         GameRules.moveRepetitionIllegal = true;
     }
-    pos.set(pos.fen());
+    // Some positions are only valid in one of the rule sets
+    if (pos.set(pos.fen()))
+        pos.set(StartFEN);
 }
 
-std::variant<u64, PositionSetError>
-Engine::perft(const std::string& fen, Depth depth) {
-    return Benchmark::perft(fen, depth);
-}
+u64 Engine::perft(Depth depth) { return Benchmark::perft<true>(pos, depth); }
 
 void Engine::go(Search::LimitsType& limits) {
     assert(limits.perft == 0);

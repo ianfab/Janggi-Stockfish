@@ -61,7 +61,8 @@ class Engine {
 
     ~Engine() { wait_for_search_finished(); }
 
-    std::variant<u64, PositionSetError> perft(const std::string& fen, Depth depth);
+    // Counts the leaf nodes from the current position, including the effects of the moves played before
+    u64 perft(Depth depth);
 
     // non blocking call to start searching
     void go(Search::LimitsType&);
@@ -89,6 +90,8 @@ class Engine {
     void set_rules(bool modern);
     // (Re)loads the network according to the EvalFile and UCI_Variant options
     std::optional<std::string> load_network();
+    // Restores the network after other code has loaded networks
+    void reload_network();
 
     void set_on_update_no_moves(std::function<void(const InfoShort&)>&&);
     void set_on_update_full(std::function<void(const InfoFull&)>&&);
@@ -103,6 +106,8 @@ class Engine {
 
     const OptionsMap& get_options() const;
     OptionsMap&       get_options();
+
+    const std::filesystem::path& get_binary_directory() const { return binaryDirectory; }
 
     int get_hashfull(int maxAge = 0) const;
 

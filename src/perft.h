@@ -19,10 +19,6 @@
 #ifndef PERFT_H_INCLUDED
 #define PERFT_H_INCLUDED
 
-#include <cstdint>
-#include <memory>
-#include <variant>
-
 #include "movegen.h"
 #include "position.h"
 #include "types.h"
@@ -56,15 +52,6 @@ u64 perft(Position& pos, Depth depth) {
     return nodes;
 }
 
-inline std::variant<u64, PositionSetError>
-perft(const std::string& fen, Depth depth) {
-    std::unique_ptr<Position> p = std::make_unique<Position>();
-
-    if (auto err = p->set(fen))
-        return {*err};
-
-    return perft<true>(*p, depth);
-}
 }
 
 #endif  // PERFT_H_INCLUDED

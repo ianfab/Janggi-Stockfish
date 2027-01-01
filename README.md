@@ -62,7 +62,8 @@ setoption name Threads value 4
 generate_training_data depth 8 count 1000000 book openings.epd output_file_name train.bin
 ```
 
-The options are parsed at the end of `src/gensfen.cpp`.
+The options are parsed at the end of `src/gensfen.cpp`. New positions are appended to an existing file; to continue a run that
+set `seed`, use another seed, as the same one repeats the same games.
 
 ## Tests
 

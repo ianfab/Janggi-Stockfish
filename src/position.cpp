@@ -217,9 +217,8 @@ std::optional<PositionSetError> Position::set(const std::string& fenStr) {
     // 5-6. Halfmove clock and fullmove number
     int fullmove = 1;
     ss >> std::skipws >> st->rule50 >> fullmove;
-    if (st->rule50 < 0 || st->rule50 > 1000)
-        st->rule50 = 0;
-    fullmove = std::max(fullmove, 1);
+    st->rule50 = std::clamp(st->rule50, 0, 1000);
+    fullmove   = std::clamp(fullmove, 1, 10000);
 
     // Convert from fullmove starting from 1 to gamePly starting from 0,
     // handle also common incorrect FEN with fullmove = 0.

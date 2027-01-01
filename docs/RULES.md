@@ -18,7 +18,8 @@ rules. They share the board, the pieces, passing and the perpetual check rule, a
   horses and elephants are given as a FEN.
 * The third and fourth field of a FEN are ignored and written as `-`. `E`/`e` is accepted for the elephant `B`/`b`.
 * A FEN is rejected if a side does not have exactly one general, if a general is outside its palace, or if the
-  side not to move is in check.
+  side not to move is in check (in `janggi` this is accepted while the generals face each other). More than 16 pieces
+  per side are rejected as well.
 
 ## Pieces
 

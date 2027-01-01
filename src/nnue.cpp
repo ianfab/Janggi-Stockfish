@@ -40,6 +40,15 @@
 
 #if defined(USE_AVX512) || defined(USE_AVX2)
     #include <immintrin.h>
+#elif defined(USE_SSSE3)
+    #define USE_SIMD128
+    #include <tmmintrin.h>
+#elif defined(USE_SSE2)
+    #define USE_SIMD128
+    #include <emmintrin.h>
+#elif defined(USE_NEON) && defined(__aarch64__)
+    #define USE_SIMD128
+    #include <arm_neon.h>
 #endif
 
 // ---------------------------------------------------------------------------------------
@@ -152,17 +161,21 @@ struct Tables {
 
 const Tables T;
 
-#if defined(USE_AVX2) && !defined(USE_AVX512)
-// For every 8-bit mask the indices of its set bits, one byte each (padded), for branchless compaction
+#if !defined(USE_AVX512) && (defined(USE_AVX2) || defined(USE_SIMD128))
+// For every 8-bit mask the number of its set bits and their indices, one byte each (padded), for
+// branchless compaction
 struct NnzTable {
     u64 idx[256];
+    u8  count[256];
     NnzTable() {
         for (int m = 0; m < 256; ++m)
         {
+            int n  = 0;
             idx[m] = 0;
-            for (int b = 0, n = 0; b < 8; ++b)
+            for (int b = 0; b < 8; ++b)
                 if (m & (1 << b))
                     idx[m] |= u64(b) << (8 * n++);
+            count[m] = u8(n);
         }
     }
 };
@@ -200,9 +213,21 @@ using vec_t = __m256i;
     #define VEC_STORE(p, v) _mm256_store_si256(reinterpret_cast<__m256i*>(p), v)
     #define VEC_ADD(a, b) _mm256_add_epi16(a, b)
     #define VEC_SUB(a, b) _mm256_sub_epi16(a, b)
+#elif defined(USE_SIMD128) && defined(USE_NEON)
+using vec_t = int16x8_t;
+    #define VEC_LOAD(p) vld1q_s16(p)
+    #define VEC_STORE(p, v) vst1q_s16(p, v)
+    #define VEC_ADD(a, b) vaddq_s16(a, b)
+    #define VEC_SUB(a, b) vsubq_s16(a, b)
+#elif defined(USE_SIMD128)
+using vec_t = __m128i;
+    #define VEC_LOAD(p) _mm_load_si128(reinterpret_cast<const __m128i*>(p))
+    #define VEC_STORE(p, v) _mm_store_si128(reinterpret_cast<__m128i*>(p), v)
+    #define VEC_ADD(a, b) _mm_add_epi16(a, b)
+    #define VEC_SUB(a, b) _mm_sub_epi16(a, b)
 #endif
 
-#if defined(USE_AVX512) || defined(USE_AVX2)
+#if defined(VEC_LOAD)
 constexpr int VecLanes = sizeof(vec_t) / sizeof(i16);
 constexpr int TileRegs = 8;
 static_assert(FtHalfDims % (TileRegs * VecLanes) == 0);
@@ -430,7 +455,7 @@ using NnzIndex = std::conditional_t<L0In / 4 <= 256, u8, u16>;
 
 struct Input {
     alignas(64) u8 x[L0In];
-#if defined(USE_AVX512) || defined(USE_AVX2)
+#if defined(USE_AVX512) || defined(USE_AVX2) || defined(USE_SIMD128)
     alignas(64) NnzIndex idx[L0In / 4 + 16];  // the last store may write past the last index
     int n;
 #endif
@@ -545,6 +570,154 @@ inline void fc1(const Stack& L, const u8* h, i32* out) {
         _mm256_store_si256(reinterpret_cast<__m256i*>(out + 8 * k), a[k]);
 }
 
+#elif defined(USE_SIMD128)
+
+// The few operations that the 128-bit code needs, for SSE2, SSSE3 and NEON
+    #if defined(USE_NEON)
+using i32x4 = int32x4_t;
+using i8x16 = int8x16_t;
+
+inline i32x4 load_i32(const i32* p) { return vld1q_s32(p); }
+inline void  store_i32(i32* p, i32x4 v) { vst1q_s32(p, v); }
+inline i32x4 add_i32(i32x4 a, i32x4 b) { return vaddq_s32(a, b); }
+inline i32   sum_i32(i32x4 v) { return vaddvq_s32(v); }
+inline i32x4 zero_i32() { return vdupq_n_s32(0); }
+inline i8x16 load_i8(const void* p) { return vld1q_s8(static_cast<const i8*>(p)); }
+inline void  store_i8(u8* p, i8x16 v) { vst1q_s8(reinterpret_cast<i8*>(p), v); }
+inline i8x16 repeat_chunk(u32 v) { return vreinterpretq_s8_u32(vdupq_n_u32(v)); }
+
+// acc + sums of four products each. The inputs are at most 127, so they can be taken as signed and
+// the 16-bit sums of two products cannot overflow.
+inline i32x4 dot(i32x4 acc, i8x16 x, i8x16 w) {
+        #if defined(USE_NEON_DOTPROD)
+    return vdotq_s32(acc, x, w);
+        #else
+    const int16x8_t lo = vmull_s8(vget_low_s8(x), vget_low_s8(w));
+    const int16x8_t hi = vmull_high_s8(x, w);
+    return vpadalq_s16(acc, vpaddq_s16(lo, hi));
+        #endif
+}
+
+// Clamps to [0, 127]
+inline i8x16 pack_i16(const i16* p) {
+    return vmaxq_s8(vqmovn_high_s16(vqmovn_s16(vld1q_s16(p)), vld1q_s16(p + 8)), vdupq_n_s8(0));
+}
+inline i8x16 clip_i32(const i32* p) {
+    const auto pack = [](const i32* q) {
+        return vqshrn_high_n_s32(vqshrn_n_s32(vld1q_s32(q), WeightScaleBits), vld1q_s32(q + 4),
+                                 WeightScaleBits);
+    };
+    return vmaxq_s8(vqmovn_high_s16(vqmovn_s16(pack(p)), pack(p + 8)), vdupq_n_s8(0));
+}
+
+// Bit i is set if the i-th of the eight 4-byte chunks is not zero
+inline unsigned nonzero_chunks(i8x16 a, i8x16 b) {
+    alignas(8) static constexpr u8 Bits[8] = {1, 2, 4, 8, 16, 32, 64, 128};
+
+    const uint32x4_t a4 = vreinterpretq_u32_s8(a), b4 = vreinterpretq_u32_s8(b);
+    const uint16x8_t m  = vmovn_high_u32(vmovn_u32(vtstq_u32(a4, a4)), vtstq_u32(b4, b4));
+    return vaddv_u8(vand_u8(vmovn_u16(m), vld1_u8(Bits)));
+}
+    #else
+using i32x4 = __m128i;
+using i8x16 = __m128i;
+
+inline i32x4 load_i32(const i32* p) { return _mm_load_si128(reinterpret_cast<const __m128i*>(p)); }
+inline void  store_i32(i32* p, i32x4 v) { _mm_store_si128(reinterpret_cast<__m128i*>(p), v); }
+inline i32x4 add_i32(i32x4 a, i32x4 b) { return _mm_add_epi32(a, b); }
+inline i32   sum_i32(i32x4 v) {
+    v = _mm_add_epi32(v, _mm_shuffle_epi32(v, _MM_SHUFFLE(1, 0, 3, 2)));
+    return _mm_cvtsi128_si32(_mm_add_epi32(v, _mm_shuffle_epi32(v, _MM_SHUFFLE(2, 3, 0, 1))));
+}
+inline i32x4 zero_i32() { return _mm_setzero_si128(); }
+inline i8x16 load_i8(const void* p) { return _mm_load_si128(static_cast<const __m128i*>(p)); }
+inline void  store_i8(u8* p, i8x16 v) { _mm_store_si128(reinterpret_cast<__m128i*>(p), v); }
+inline i8x16 repeat_chunk(u32 v) { return _mm_set1_epi32(int(v)); }
+
+// acc + sums of four products each. The inputs are at most 127, so that the 16-bit sums of two
+// products cannot overflow.
+inline i32x4 dot(i32x4 acc, i8x16 x, i8x16 w) {
+        #if defined(USE_SSSE3)
+    return _mm_add_epi32(acc, _mm_madd_epi16(_mm_maddubs_epi16(x, w), _mm_set1_epi16(1)));
+        #else
+    // the bytes at even and at odd positions, widened to 16 bits
+    const __m128i even = _mm_madd_epi16(_mm_and_si128(x, _mm_set1_epi16(0xFF)),
+                                        _mm_srai_epi16(_mm_slli_epi16(w, 8), 8));
+    const __m128i odd  = _mm_madd_epi16(_mm_srli_epi16(x, 8), _mm_srai_epi16(w, 8));
+    return _mm_add_epi32(acc, _mm_add_epi32(even, odd));
+        #endif
+}
+
+// Clamps to [0, 127]
+inline i8x16 pack_i16(__m128i lo, __m128i hi) {
+    const __m128i max = _mm_set1_epi16(127);
+    return _mm_packus_epi16(_mm_min_epi16(lo, max), _mm_min_epi16(hi, max));
+}
+inline i8x16 pack_i16(const i16* p) {
+    const __m128i* v = reinterpret_cast<const __m128i*>(p);
+    return pack_i16(_mm_load_si128(v), _mm_load_si128(v + 1));
+}
+inline i8x16 clip_i32(const i32* p) {
+    const auto shifted = [&](int i) { return _mm_srai_epi32(load_i32(p + i), WeightScaleBits); };
+    return pack_i16(_mm_packs_epi32(shifted(0), shifted(4)), _mm_packs_epi32(shifted(8), shifted(12)));
+}
+
+// Bit i is set if the i-th of the eight 4-byte chunks is not zero. They are not negative as all
+// bytes are at most 127.
+inline unsigned nonzero_chunks(i8x16 a, i8x16 b) {
+    const auto mask = [](__m128i v) {
+        return unsigned(
+          _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(v, _mm_setzero_si128()))));
+    };
+    return mask(a) | mask(b) << 4;
+}
+    #endif
+
+inline void fc0(const Stack& L, const Input& in, i32* out) {
+    constexpr int Regs = L0Out / 4;
+    i32x4         a[Regs], b[Regs];
+    for (int k = 0; k < Regs; ++k)
+    {
+        a[k] = load_i32(L.b0 + 4 * k);
+        b[k] = zero_i32();
+    }
+    int i = 0;
+    for (; i + 2 <= in.n; i += 2)
+    {
+        const usize c0 = in.idx[i], c1 = in.idx[i + 1];
+        const i8x16 q0 = repeat_chunk(load32(in.x + 4 * c0));
+        const i8x16 q1 = repeat_chunk(load32(in.x + 4 * c1));
+        for (int k = 0; k < Regs; ++k)
+            a[k] = dot(a[k], q0, load_i8(L.w0 + 4 * L0Out * c0 + 16 * k));
+        for (int k = 0; k < Regs; ++k)
+            b[k] = dot(b[k], q1, load_i8(L.w0 + 4 * L0Out * c1 + 16 * k));
+    }
+    if (i < in.n)
+    {
+        const usize c = in.idx[i];
+        const i8x16 q = repeat_chunk(load32(in.x + 4 * c));
+        for (int k = 0; k < Regs; ++k)
+            a[k] = dot(a[k], q, load_i8(L.w0 + 4 * L0Out * c + 16 * k));
+    }
+    for (int k = 0; k < Regs; ++k)
+        store_i32(out + 4 * k, add_i32(a[k], b[k]));
+}
+
+inline void fc1(const Stack& L, const u8* h, i32* out) {
+    constexpr int Regs = L1Out / 4;
+    i32x4         a[Regs];
+    for (int k = 0; k < Regs; ++k)
+        a[k] = load_i32(L.b1 + 4 * k);
+    for (int i = 0; i < L1In / 4; ++i)
+    {
+        const i8x16 q = repeat_chunk(load32(h + 4 * i));
+        for (int k = 0; k < Regs; ++k)
+            a[k] = dot(a[k], q, load_i8(L.w1 + 4 * L1Out * i + 16 * k));
+    }
+    for (int k = 0; k < Regs; ++k)
+        store_i32(out + 4 * k, a[k]);
+}
+
 #else  // generic
 
 inline void fc0(const Stack& L, const Input& in, i32* out) {
@@ -608,6 +781,10 @@ inline void clip(const i32* in, u8* out) {
         _mm_store_si128(reinterpret_cast<__m128i*>(out),
                         _mm_shuffle_epi32(_mm_max_epi8(r, _mm_setzero_si128()), _MM_SHUFFLE(3, 1, 2, 0)));
     }
+#elif defined(USE_SIMD128)
+    static_assert(N % 16 == 0);
+    for (int i = 0; i < N; i += 16)
+        store_i8(out + i, clip_i32(in + i));
 #else
     for (int i = 0; i < N; ++i)
         out[i] = u8(std::clamp(in[i] >> WeightScaleBits, 0, 127));
@@ -624,6 +801,11 @@ inline int fc2(const Stack& L, const u8* h) {
     const __m128i s2 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, _MM_SHUFFLE(1, 0, 3, 2)));
     const __m128i s1 = _mm_add_epi32(s2, _mm_shuffle_epi32(s2, _MM_SHUFFLE(2, 3, 0, 1)));
     return L.b2 + _mm_cvtsi128_si32(s1);
+#elif defined(USE_SIMD128)
+    i32x4 sum = zero_i32();
+    for (int i = 0; i < L2In; i += 16)
+        sum = dot(sum, load_i8(h + i), load_i8(L.w2 + i));
+    return L.b2 + sum_i32(sum);
 #else
     int sum = L.b2;
     for (int i = 0; i < L2In; ++i)
@@ -646,6 +828,10 @@ inline void transform(const Accumulator& a, Color stm, Input& in) {
     constexpr u64 Ones  = sizeof(NnzIndex) == 1 ? 0x0101010101010101ULL : 1;
     u64           base  = 0;
     NnzIndex*     idx   = in.idx;  // where to write the next index
+#elif defined(USE_SIMD128)
+    static_assert(sizeof(NnzIndex) == 1);
+    u64       base = 0;       // index of the next chunk, in every byte
+    NnzIndex* idx  = in.idx;  // where to write the next index
 #endif
     for (int p = 0; p < 2; ++p)
     {
@@ -685,6 +871,18 @@ inline void transform(const Accumulator& a, Color stm, Input& in) {
             idx  += _mm_popcnt_u32(m);
             base += 8 * Ones;
         }
+#elif defined(USE_SIMD128)
+        for (int j = 0; j < FtHalfDims; j += 32)
+        {
+            const i8x16 r0 = pack_i16(acc + j), r1 = pack_i16(acc + j + 16);
+            store_i8(o + j, r0);
+            store_i8(o + j + 16, r1);
+            const unsigned m       = nonzero_chunks(r0, r1);
+            const u64      indices = NT.idx[m] + base;
+            std::memcpy(idx, &indices, sizeof(indices));
+            idx  += NT.count[m];
+            base += 0x0808080808080808ULL;
+        }
 #else
         for (int j = 0; j < FtHalfDims; ++j)
             o[j] = u8(std::clamp<int>(acc[j], 0, 127));
@@ -692,7 +890,7 @@ inline void transform(const Accumulator& a, Color stm, Input& in) {
     }
 #if defined(USE_AVX512)
     in.n = n;
-#elif defined(USE_AVX2)
+#elif defined(USE_AVX2) || defined(USE_SIMD128)
     in.n = int(idx - in.idx);
 #endif
 }

@@ -1,16 +1,21 @@
-Third public pre-release of Janggi-Stockfish, a free UCI engine for **Janggi** (Korean chess) derived from Stockfish.
+Fourth public pre-release of Janggi-Stockfish, a free UCI engine for **Janggi** (Korean chess) derived from Stockfish.
 It is a command line program: to play or analyse with it, add it to a graphical user interface that supports UCI and
 Janggi.
 
-## Changes since v0.1.0-rc2
+## Changes since v0.1.0-rc3
 
-At full strength the engine plays the same moves as before. The displayed scores and the weaker levels have changed.
+The search and the networks are the same: with the same number of nodes the engine finds the same moves.
 
-* Scores have a meaning now: +1.00 stands for a 75% chance to win. The numbers are 1.6 times as large as before
-* `UCI_ShowWDL` shows chances measured in games of the engine against itself. There is no share of draws any more
-* The levels of `Skill Level` (0 to 20) are spaced more evenly. Before, level 19 was far weaker than full strength. The
-  upper levels are now much stronger than in v0.1.0-rc2
-* The options `UCI_Elo` and `UCI_LimitStrength` are gone, as their numbers came from chess. Use `Skill Level` instead
+* Much faster on processors without AVX2 and on ARM, including Apple silicon: about 1.7 to 1.9 times as many positions
+  per second. On x86-64 processors with AVX2 the speed has not changed
+* A forced win or loss by a rule (counting the pieces after bikjang, repetition and so on) is shown as `mate`, like a
+  checkmate and as in Fairy-Stockfish. Before, it was shown as a score of about 200
+* `ucinewgame` during a search no longer makes the engine hang
+* A file or folder in `EvalFile` that is not a suitable network gives an error message instead of a crash
+* Changing `UCI_Variant` clears the hash table, as its results depend on the rules. If the position is not valid in the
+  other rules, the engine says so and uses the start position
+* The generator of training data checks its options and files, and stops if it finds no new positions
+* Targets for 32-bit processors were removed from the Makefile
 
 ## Downloads
 

@@ -958,9 +958,9 @@ bool Position::is_game_end_full(Value& result, int ply) const {
 
     if ((st->repetition || GameRules.moveRepetitionIllegal) && end >= 4)
     {
-        // The Janggi move repetition rule: the side that just moved has moved the same piece back and
-        // forth for the fifth time in a row, without having been in check. What the other side does
-        // does not matter, and giving check is no excuse.
+        // The Janggi move repetition rule: after a move to a square, the same piece has made four moves
+        // in a row between it and a second square, without having been in check. What the other side
+        // does does not matter, and giving check is no excuse.
         int moveRepetition = 0;
         if (GameRules.moveRepetitionIllegal && st->move.is_ok() && !st->move.is_pass()
             && !prev_state(1)->checkersBB && !prev_state(3)->checkersBB)

@@ -19,6 +19,8 @@ Source code, downloads and bug reports: https://github.com/ianfab/Janggi-Stockfi
    unpack it. Nothing else is needed: the networks are part of the program.
 2. Add the program to your GUI as a new UCI engine: the file `janggi-stockfish-...` in the unpacked folder (on Windows
    it ends in `.exe`). An example of a GUI with Janggi is [LiGround](https://github.com/ml-research/liground).
+   In version 0.6.0 it offers only the rules `janggi`, does not tell the engine the previous moves, and does not end
+   games that are decided by counting. A lasting score of mate in 1 can mean that the game is already over.
 3. If the GUI does not choose the rules itself, set the engine option `UCI_Variant`, see below.
 
 Starting the program directly only opens a window for typing commands.

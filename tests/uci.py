@@ -125,6 +125,19 @@ def test_commands_during_search():
             e.send("stop", "isready")
             e.until("readyok")
             e.quit()
+    for go in ("go", "go mate 1", "go movetime 0"):  # endless as well
+        e = Engine("position startpos", go)
+        time.sleep(0.1)
+        e.send("go depth 2")
+        e.until("bestmove")
+        e.until("bestmove")
+        e.quit()
+    # the line is never empty, even if the search is stopped at once
+    e = Engine("position startpos")
+    for _ in range(20):
+        e.send("go infinite", "stop")
+        assert all(re.search(r" pv [a-i]\d", l) for l in e.until("bestmove") if " score " in l)
+    e.quit()
     # a search with a limit is completed first
     e = Engine("position startpos", "go depth 6", "go depth 3")
     assert any(l.startswith("info depth 6 ") for l in e.until("bestmove"))

@@ -68,7 +68,7 @@ struct RefreshEntry {
     alignas(64) i16 acc[FtHalfDims];
     alignas(32) i32 psqt[MaxBuckets];
     Piece board[96];  // padded to whole 8-byte words
-    u32   generation;  // matches the loaded network, 0 = unused
+    u32   generation = 0;  // matches the loaded network, 0 = unused
 };
 
 struct RefreshCache {

@@ -124,7 +124,7 @@ class Engine {
     const std::filesystem::path binaryDirectory;
     // the network in use is the default of the rule set, not an explicit EvalFile
     bool netFollowsVariant = true;
-    // the last search was started with 'go infinite'
+    // the last search had no limit that ends it for sure, like 'go infinite'
     bool endlessSearch = false;
 
     NumaConfig numaConfig;

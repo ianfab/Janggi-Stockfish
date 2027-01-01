@@ -8,7 +8,7 @@ rules. They share the board, the pieces, passing and the perpetual check rule, a
 | Bikjang | yes | no: the generals may face each other, and a pass is legal only when not in check |
 | Move rule (decided by counting) | 50 moves (100 plies) | 100 moves (200 plies) |
 | Repetition | threefold | fourfold |
-| Repeating a move is illegal | no | yes: a side loses with the fifth move in a row that takes the same piece back and forth between two squares, see below |
+| Repeating a move is illegal | no | yes: a side loses by moving the same piece back and forth between two squares for too long, see below |
 
 ## Board and notation
 
@@ -54,10 +54,10 @@ for repetitions.
   move is checkmated.
 * **Repetition** is decided by counting. If only one side gave check throughout the repetition (perpetual check), it
   loses.
-* **Moving back and forth** (only `janggimodern`): a side loses with the fifth move in a row that takes the same piece
-  back and forth between two squares. It does not matter what the other side plays, and giving check is no excuse. Moves
-  of the general and of advisors do not count, nor do moves out of check. The engine accepts such a move, and the game
-  is then over.
+* **Moving back and forth** (only `janggimodern`): a side loses if a piece that has just moved to a square then makes
+  four moves in a row between this and a second square. A pass directly before the last of them does not help. It does
+  not matter what the other side plays, and giving check is no excuse. Moves of the general and of advisors do not
+  count, nor do moves out of check. The engine accepts such a move, and the game is then over.
 
 If several rules apply at once, bikjang and passes come first, then the move rule, then the repetitions.
 

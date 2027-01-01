@@ -2089,7 +2089,8 @@ void SearchManager::output_pv(Search::Worker&           worker,
             v = VALUE_ZERO;
 
         std::string pv;
-        for (Move m : usePreviousScore ? rootMoves[i].previousPV : rootMoves[i].pv)
+        for (Move m : usePreviousScore && !rootMoves[i].previousPV.empty() ? rootMoves[i].previousPV
+                                                                         : rootMoves[i].pv)
             pv += UCIEngine::move(m) + " ";
 
         // Remove last whitespace

@@ -37,7 +37,7 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           TAG: ${{ github.ref_name }}
-        run: head -1 .github/release_notes.md | grep -qwF -- "$TAG"
+        run: head -1 .github/release_notes.md | grep -qF -- " $TAG "
 
       - name: Build
         run: make -j4 -C src build ARCH=x86-64-avx2

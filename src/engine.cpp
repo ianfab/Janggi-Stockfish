@@ -218,7 +218,9 @@ void Engine::go(Search::LimitsType& limits) {
     // A search that only ends on command has to be stopped first, or this would wait forever
     if (endlessSearch || threads.main_manager()->ponder)
         stop();
-    endlessSearch = limits.infinite;
+    endlessSearch = limits.infinite
+                 || !(limits.time[pos.side_to_move()] || limits.depth || limits.nodes
+                      || limits.movetime);
 
     threads.start_thinking(pos, limits);
 }

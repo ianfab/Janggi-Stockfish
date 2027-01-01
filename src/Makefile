@@ -151,8 +151,8 @@ endif
 ifeq ($(ARCH), $(filter $(ARCH), \
                  x86-64-universal x86-64-avx512icl x86-64-vnni512 x86-64-avx512 x86-64-avxvnni \
                  x86-64-bmi2 x86-64-avx2 x86-64-sse41-popcnt x86-64-modern x86-64-ssse3 x86-64-sse3-popcnt \
-                 x86-64 x86-32-sse41-popcnt x86-32-sse2 x86-32 ppc-64 ppc-64-altivec ppc-64-vsx ppc-32 e2k \
-                 armv7 armv7-neon armv8 armv8-dotprod arm64-universal apple-silicon general-64 general-32 riscv64 \
+                 x86-64 ppc-64 ppc-64-altivec ppc-64-vsx e2k \
+                 armv8 armv8-dotprod arm64-universal apple-silicon general-64 riscv64 \
                  riscv64-rva23 riscv64-universal loongarch64 loongarch64-lsx loongarch64-lasx wasm32 wasm32-relaxed-simd))
    SUPPORTED_ARCH=true
 else
@@ -476,6 +476,11 @@ endif
 endif
 endif
 
+
+# The bitboards of the 90 squares need 128-bit integers, which only 64-bit targets have
+ifeq ($(bits),32)
+$(error ARCH=$(ARCH) is not supported, a 64-bit target is required)
+endif
 
 ### ==========================================================================
 ### Section 3. Low-level Configuration
@@ -1004,22 +1009,15 @@ help:
 	echo "x86-64-ssse3            > x86 64-bit with ssse3 support" && \
 	echo "x86-64-sse3-popcnt      > x86 64-bit with sse3 compile and popcnt support" && \
 	echo "x86-64                  > x86 64-bit generic (with sse2 support)" && \
-	echo "x86-32-sse41-popcnt     > x86 32-bit with sse41 and popcnt support" && \
-	echo "x86-32-sse2             > x86 32-bit with sse2 support" && \
-	echo "x86-32                  > x86 32-bit generic (with mmx compile support)" && \
 	echo "ppc-64                  > PPC 64-bit" && \
 	echo "ppc-64-altivec          > PPC 64-bit with altivec support" && \
 	echo "ppc-64-vsx              > PPC 64-bit with vsx support" && \
-	echo "ppc-32                  > PPC 32-bit" && \
-	echo "armv7                   > ARMv7 32-bit" && \
-	echo "armv7-neon              > ARMv7 32-bit with popcnt and neon" && \
 	echo "arm64-universal         > ARMv8 64-bit with automatic runtime selection of the best architecture" && \
 	echo "armv8                   > ARMv8 64-bit with popcnt and neon" && \
 	echo "armv8-dotprod           > ARMv8 64-bit with popcnt, neon and dot product support" && \
 	echo "e2k                     > Elbrus 2000" && \
 	echo "apple-silicon           > Apple silicon ARM64" && \
 	echo "general-64              > unspecified 64-bit" && \
-	echo "general-32              > unspecified 32-bit" && \
 	echo "riscv64                 > RISC-V 64-bit" && \
 	echo "riscv64-rva23           > RISC-V 64-bit RVA23 profile" && \
 	echo "riscv64-universal       > RISC-V 64-bit with automatic runtime selection of the best architecture" && \
@@ -1545,7 +1543,7 @@ else
 endif
 
 slice_build = $(slice_cmd) && $(slice_postprocess)
-$(TEMP_DIR)/%/stockfish.o: $(TEMP_DIR)/%/.setup $(NNUE_EMBED_OBJ) Makefile $$(call check_force,$$(call cmd_record,$$(slice_build),$$(slice_inputs)))
+$(TEMP_DIR)/%/stockfish.o: $(TEMP_DIR)/%/.setup $(NNUE_EMBED_OBJ) Makefile $(SRCS) $(HEADERS) $$(call check_force,$$(call cmd_record,$$(slice_build),$$(slice_inputs)))
 ifeq (,$(make_inspection))
 	+@$(call build_and_record,$(slice_build),$(slice_inputs))
 else
